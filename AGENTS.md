@@ -66,6 +66,26 @@ projects this whole directory (plus the `ui` extra and `.streamlit/`) can be rem
 
 ## Project-Specific Rules
 
-> **Placeholder for downstream repos.** Add project-specific context here (domain model,
-> goal, non-obvious constraints, team conventions). Keep it short — the generic rules above
-> stay unchanged. Delete this note once filled in.
+> **mc-market-model** — a modular Monte Carlo market simulation for retail investors.
+> **Educational and recreational purposes only**: simulated paths are a statistical
+> stress test, never a forecast or investment advice. State this disclaimer in the
+> README, `docs/`, and any user-facing output.
+
+- **Language:** User prompts may be in German, but **everything in this repo
+  (code, comments, docs, commit messages) is English**.
+- **Domain model:** Three strictly decoupled layers — market generator → portfolio &
+  strategy engine → evaluation (see `docs/architecture.md`). The market generator
+  produces a `[traces, quarters, assets]` log-return tensor independently of capital
+  or strategy.
+- **Time & units:** Quarterly time step (Δt = 0.25). All μ/α/σ and break probabilities
+  are **annualized and real** (inflation-adjusted); factor loadings γ are per quarter.
+  Returns are generated as **log-returns** and converted to simple returns only at the
+  portfolio-engine boundary.
+- **Parameters:** Scenario parameters live in YAML/TOML files under `configs/`
+  (reproducible runs); do not hardcode parameter values in code. Exact values and
+  intervals are documented there, not in the docs.
+- **Simulation core:** NumPy (vectorized, `float32` tensors); evaluation with Polars;
+  optional Streamlit UI in `src/app/` following the MVC rules above.
+- **Validation habit:** Before testing strategies, validate the market generator
+  against historical plausibility corridors (regime shares, world CAGR/vol/drawdown,
+  regime-dependent stock–bond correlation, archetype plausibility) over ~10,000 traces.

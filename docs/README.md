@@ -4,6 +4,7 @@
 
 | Path | Purpose | Committed? |
 | :--- | :--- | :--- |
+| `architecture.md` | High-level pipeline design (3 layers), validation & roadmap | ✅ Yes |
 | `structure.md` | Living architecture & structure reference | ✅ Yes |
 | `adr/decisions.md` | Architecture Decision Records (single-file log) | ✅ Yes |
 | `work/plans/` | Active feature plans (transient working docs) | ✅ Yes (deleted before the implementing PR is opened) |

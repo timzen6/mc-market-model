@@ -1,22 +1,24 @@
 # Project Architecture & Structure
 
-Living skeleton of this template. Keep this file in sync with the actual layout when
-the structure changes. Project-specific modules (domain logic, ETL, extra pages) extend
-this skeleton — document them in the **Project-Specific Rules** section of `AGENTS.md`
-and, for significant choices, in `adr/decisions.md`.
+Living skeleton of this project. Keep this file in sync with the actual layout when
+the structure changes. Project-specific conventions are documented in the
+**Project-Specific Rules** section of `AGENTS.md`, the pipeline design in
+[`architecture.md`](architecture.md), and significant choices in `adr/decisions.md`.
 
 ## Layout
 
 ```text
-py-project-template/
+mc-market-model/
 ├── AGENTS.md                  # AI agent rules (generic conventions + project-specific section)
 ├── opencode.jsonc             # OpenCode config (JSONC, comments allowed): instructions + permission allowlists
 ├── .opencode/commands/        # Custom OpenCode slash commands (plan-feature, implement-plan, ship, sync-template)
 ├── pyproject.toml             # uv project, deps, Ruff/MyPy/Pytest config
 ├── justfile                   # task runner: just check / just test / just app / just pc
+├── configs/                   # scenario & parameter files (YAML/TOML) for reproducible runs
 ├── src/
 │   ├── main.py                # CLI entrypoint (loguru initialized here, once)
 │   ├── settings.py            # pydantic-settings configuration (src/settings.py)
+│   ├── simulation/            # market generator: regimes, factors, archetypes, stocks
 │   └── app/                   # OPTIONAL Streamlit MVC skeleton — removable in pure-Python projects
 │       ├── 00_Startpage.py    #   app entry script (thin)
 │       ├── pages/             #   thin controllers: wire logic to views, no calculations
