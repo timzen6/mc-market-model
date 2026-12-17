@@ -1,0 +1,58 @@
+[project]
+name = "py-project-template"
+version = "0.1.0"
+description = "Python project template with uv, Ruff, MyPy, Pytest, and an optional Streamlit UI"
+readme = "README.md"
+authors = [
+    { name = "timzen6" },
+]
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "polars>=0.20.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "loguru>=0.7.3",
+]
+
+[project.optional-dependencies]
+ui = [
+    "streamlit>=1.30.0",
+    "plotly>=5.18.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.1.0",
+    "pre-commit>=3.6.0",
+    "mypy>=1.8.0",
+    "pytest>=7.4.0",
+    "rust-just>=1.36.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.7.0,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+module-name = "src"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "N"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"src/app/00_Startpage.py" = ["N999"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_configs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
