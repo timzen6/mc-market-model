@@ -18,7 +18,8 @@
 
 [[regimes]]
 name = "NORMAL"
-mu_annual = [0.12, 0.02, 0.003]
+# mu_annual = [0.12, 0.02, 0.003]
+mu_annual = [0.105, 0.02, 0.003]
 sigma_annual = [0.15, 0.05, 0.008]
 # Mildly negative stock-bond correlation in normal times.
 corr_stocks_bonds = -0.2
@@ -43,5 +44,7 @@ corr_stocks_bonds = 0.7
 # next quarter. Each row must sum to 1.
 [transition]
 NORMAL = [0.95, 0.03, 0.02]
-DEFLATION = [0.25, 0.75, 0.0]
+# Very harsh version
+# DEFLATION = [0.25, 0.75, 0.0]
+DEFLATION = [0.40, 0.60, 0.0]
 RATE_HIKE = [0.25, 0.0, 0.75]
