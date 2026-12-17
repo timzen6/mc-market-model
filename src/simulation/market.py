@@ -1,4 +1,3 @@
-import json
 import tomllib
 from dataclasses import dataclass
 from enum import IntEnum
@@ -13,6 +12,9 @@ NUM_ASSETS = 3  # 0: stocks, 1: bonds, 2: cash
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MACRO_CONFIG = REPO_ROOT / "configs" / "macro_baseline.toml"
 
+# Seed material accepted by np.random.default_rng.
+type SeedLike = int | np.random.SeedSequence
+
 
 class MarketPhase(IntEnum):
     """Market phases mapped to 0-based matrix indices."""
@@ -20,32 +22,6 @@ class MarketPhase(IntEnum):
     NORMAL = 0
     DEFLATION = 1
     RATE_HIKE = 2
-
-
-# Transition matrix as readable rows, converted to a matrix below.
-# Rows = current phase, columns = next phase, ordered like MarketPhase.
-TRANSITION_PROBS: dict[MarketPhase, dict[MarketPhase, float]] = {
-    MarketPhase.NORMAL: {
-        MarketPhase.NORMAL: 0.95,
-        MarketPhase.DEFLATION: 0.03,
-        MarketPhase.RATE_HIKE: 0.02,
-    },
-    MarketPhase.DEFLATION: {
-        MarketPhase.NORMAL: 0.25,
-        MarketPhase.DEFLATION: 0.75,
-        MarketPhase.RATE_HIKE: 0.0,
-    },
-    MarketPhase.RATE_HIKE: {
-        MarketPhase.NORMAL: 0.25,
-        MarketPhase.DEFLATION: 0.0,
-        MarketPhase.RATE_HIKE: 0.75,
-    },
-}
-
-TRANSITION_MATRIX: npt.NDArray[np.float64] = np.array(
-    [[TRANSITION_PROBS[row][col] for col in MarketPhase] for row in MarketPhase],
-    dtype=np.float64,
-)
 
 
 class PhaseSimulator:
@@ -69,7 +45,7 @@ class PhaseSimulator:
         num_steps: int,
         num_scenarios: int = 1,
         initial_phase: MarketPhase = MarketPhase.NORMAL,
-        seed: int | None = None,
+        seed: SeedLike | None = None,
     ) -> npt.NDArray[np.int8]:
         """Simulate multiple phase histories simultaneously.
 
@@ -105,6 +81,17 @@ class RegimeParams:
     mu_annual: tuple[float, float, float]  # (stocks, bonds, cash)
     sigma_annual: tuple[float, float, float]  # (stocks, bonds, cash)
     corr_stocks_bonds: float
+
+    def __post_init__(self) -> None:
+        if any(mu <= -1.0 for mu in self.mu_annual):
+            raise ValueError("mu_annual must be > -1 (simple returns cannot fall below -100%).")
+        if any(sigma <= 0.0 for sigma in self.sigma_annual):
+            raise ValueError(
+                "sigma_annual must be > 0 for every asset: zero variance makes the "
+                "covariance matrix singular, so the Cholesky decomposition is undefined."
+            )
+        if not -1.0 < self.corr_stocks_bonds < 1.0:
+            raise ValueError("corr_stocks_bonds must lie strictly inside (-1, 1).")
 
 
 def annual_simple_to_quarterly_log(
@@ -164,7 +151,7 @@ def _build_regime_arrays(
 def generate_macro_returns(
     histories: npt.NDArray[np.int8],
     regimes: list[RegimeParams],
-    seed: int | None = None,
+    seed: SeedLike | None = None,
 ) -> npt.NDArray[np.float32]:
     """Generate quarterly macro log-returns of shape (scenarios, steps, 3)."""
     mu_q, cholesky_l = _build_regime_arrays(regimes)
@@ -219,20 +206,32 @@ def load_regime_params(path: Path) -> list[RegimeParams]:
     ]
 
 
-def config_to_json(config_path: Path = DEFAULT_MACRO_CONFIG, out_path: Path | None = None) -> str:
-    """Dump the whole scenario config (TOML) as a JSON string.
+def load_transition_matrix(path: Path) -> npt.NDArray[np.float64]:
+    """Load the regime transition matrix from the ``[transition]`` table of a TOML config.
 
-    If ``out_path`` is given, the JSON is also written there atomically
-    (write to a ``.tmp`` file, then rename).
+    The table must define one row per regime in ``MarketPhase`` order; entry j of a
+    row is the probability of transitioning to ``MarketPhase(j)`` next quarter.
     """
-    with config_path.open("rb") as fh:
+    with path.open("rb") as fh:
         data = tomllib.load(fh)
-    json_text = json.dumps(data, indent=2)
-    if out_path is not None:
-        tmp_path = out_path.parent / (out_path.name + ".tmp")
-        tmp_path.write_text(json_text)
-        tmp_path.rename(out_path)
-    return json_text
+    raw: dict[str, list[float]] = data["transition"]
+    expected_names = [phase.name for phase in MarketPhase]
+    if list(raw) != expected_names:
+        raise ValueError(
+            f"[transition] must define one row per regime in MarketPhase order: {expected_names}."
+        )
+    rows = [raw[name] for name in expected_names]
+    if any(len(row) != len(MarketPhase) for row in rows):
+        raise ValueError(f"Each [transition] row must have exactly {len(MarketPhase)} entries.")
+    return np.array(rows, dtype=np.float64)
+
+
+@dataclass(frozen=True)
+class MacroSimulationResult:
+    """Phase histories and log-returns of one macro run, consistent by construction."""
+
+    histories: npt.NDArray[np.int8]  # (scenarios, quarters)
+    returns: npt.NDArray[np.float32]  # (scenarios, quarters, assets)
 
 
 def generate_market_tensor(
@@ -240,42 +239,34 @@ def generate_market_tensor(
     num_quarters: int,
     seed: int | None = None,
     config_path: Path = DEFAULT_MACRO_CONFIG,
-    transition_matrix: npt.NDArray[np.float64] = TRANSITION_MATRIX,
+    transition_matrix: npt.NDArray[np.float64] | None = None,
     initial_phase: MarketPhase = MarketPhase.NORMAL,
-) -> npt.NDArray[np.float32]:
-    """Generate the full macro market tensor in one call.
+) -> MacroSimulationResult:
+    """Generate the full macro market simulation in one call.
 
     Simulates the regime Markov chain for ``num_scenarios`` traces over
     ``num_quarters`` steps and turns the histories into correlated quarterly
-    log-returns.
+    log-returns. The regime chain and the return shocks draw from independent
+    child seeds spawned from ``seed``, so the two random streams never share a
+    bit-generator state.
 
     Returns:
-        Float32 tensor of shape (num_scenarios, num_quarters, 3) with assets
-        ordered (stocks, bonds, cash), independent of capital or strategy.
+        A :class:`MacroSimulationResult` with the phase histories of shape
+        (num_scenarios, num_quarters) and the float32 log-return tensor of shape
+        (num_scenarios, num_quarters, 3) with assets ordered (stocks, bonds, cash),
+        independent of capital or strategy.
     """
     if num_scenarios < 1 or num_quarters < 1:
         raise ValueError("num_scenarios and num_quarters must both be >= 1.")
     regimes = load_regime_params(config_path)
+    if transition_matrix is None:
+        transition_matrix = load_transition_matrix(config_path)
+    phase_seed, returns_seed = np.random.SeedSequence(seed).spawn(2)
     histories = PhaseSimulator(transition_matrix).simulate(
         num_steps=num_quarters,
         num_scenarios=num_scenarios,
         initial_phase=initial_phase,
-        seed=seed,
+        seed=phase_seed,
     )
-    return generate_macro_returns(histories, regimes, seed=seed)
-
-
-if __name__ == "__main__":
-    seed = 41
-    returns = generate_market_tensor(num_scenarios=1_000, num_quarters=120, seed=seed)
-    histories = PhaseSimulator(TRANSITION_MATRIX).simulate(
-        num_steps=120, num_scenarios=1_000, seed=seed
-    )
-    print(f"Macro log-return tensor: shape={returns.shape}, dtype={returns.dtype}")
-    for phase in MarketPhase:
-        share = float((histories == phase).mean())
-        print(f"{phase.name:<10} share of quarters: {share:.1%}")
-    mean_annual_log = returns.astype(np.float64).mean(axis=(0, 1)) * 4
-    mean_annual_simple = np.expm1(mean_annual_log)
-    print(f"Mean annualized log-return (stocks, bonds, cash): {mean_annual_log.round(4)}")
-    print(f"Mean annualized simple return (stocks, bonds, cash): {mean_annual_simple.round(4)}")
+    returns = generate_macro_returns(histories, regimes, seed=returns_seed)
+    return MacroSimulationResult(histories=histories, returns=returns)

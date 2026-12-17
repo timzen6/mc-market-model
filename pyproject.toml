@@ -29,8 +29,8 @@ dev = [
     "mypy>=1.8.0",
     "pytest>=7.4.0",
     "rust-just>=1.36.0",
-    "kaleido>=1.5.2",
-    "pypdf>=7.4.1",
+    "pandas>=2.0.0",
+    "plotly>=5.18.0",
 ]
 
 [build-system]

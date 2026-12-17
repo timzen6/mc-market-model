@@ -1,39 +1,28 @@
 """Validate the stage-1 macro scenario (configs/macro_baseline.toml) end to end.
 
-Generates the [scenarios, quarters, assets] log-return tensor, attaches simple
-returns and cumulative value paths in Polars, and reports sanity stats: terminal
-total returns, per-quarter simple returns, cumulative paths for selected scenarios,
-and market-phase (regime) statistics.
+Generates the [scenarios, quarters, assets] log-return tensor together with the
+regime histories, attaches simple returns and cumulative value paths in Polars, and
+reports sanity stats: terminal total returns, per-quarter simple returns, cumulative
+paths for selected scenarios, and market-phase (regime) statistics.
 
 Outputs (all under data/, which is gitignored):
 - data/explore_report.html : self-contained HTML report (tables + figures + config JSON)
-- data/explore_report.pdf  : the same content as PDF pages (via kaleido, dev-only dep)
 - data/config.json         : the whole scenario config as JSON
-
-Browser popups can be disabled globally: MC_SHOW_PLOTS=0 (e.g. in .env).
 
 Educational exploration only - simulated paths are a statistical stress test,
 not a forecast.
 """
 
-import io
 import json
-import os
+import tomllib
 from pathlib import Path
 
 import plotly.express as px
 import plotly.graph_objects as go
 import polars as pl
-from pypdf import PdfReader, PdfWriter
 
 from src.simulation.export import macro_to_polars
-from src.simulation.market import (
-    TRANSITION_MATRIX,
-    MarketPhase,
-    PhaseSimulator,
-    config_to_json,
-    generate_market_tensor,
-)
+from src.simulation.market import DEFAULT_MACRO_CONFIG, MarketPhase, generate_market_tensor
 
 SEED = 42
 NUM_SCENARIOS = 10_000  # validation habit: ~10,000 traces
@@ -44,12 +33,11 @@ QUANTILES = [0.10, 0.25, 0.75, 0.90]
 # Fixed color maps so every plot uses the same color per asset / market phase.
 ASSET_COLORS = {"stocks": "#636EFA", "bonds": "#EF553B", "cash": "#00CC96"}
 PHASE_COLORS = {"NORMAL": "#00CC96", "DEFLATION": "#EF553B", "RATE_HIKE": "#FFA15A"}
+PHASE_NAMES = {phase.value: phase.name for phase in MarketPhase}
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = REPO_ROOT / "data"
 REPORT_HTML = DATA_DIR / "explore_report.html"
-REPORT_PDF = DATA_DIR / "explore_report.pdf"
 CONFIG_JSON = DATA_DIR / "config.json"
-SHOW_PLOTS_IN_BROWSER = os.getenv("MC_SHOW_PLOTS", "1") == "1"
 
 TABLE_CSS = """
 table { border-collapse: collapse; margin: 1em 0; font-family: sans-serif; font-size: 13px; }
@@ -59,6 +47,18 @@ tr:nth-child(even) { background: #f7f9fa; }
 td:first-child, th:first-child { text-align: left; }
 pre { background: #f6f8fa; padding: 1em; overflow-x: auto; font-size: 12px; }
 """
+
+
+def write_config_json(out_path: Path, config_path: Path = DEFAULT_MACRO_CONFIG) -> str:
+    """Dump the scenario config (TOML) as JSON, written atomically (tmp + rename)."""
+    with config_path.open("rb") as fh:
+        data = tomllib.load(fh)
+    json_text = json.dumps(data, indent=2)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.parent / (out_path.name + ".tmp")
+    tmp_path.write_text(json_text)
+    tmp_path.rename(out_path)
+    return json_text
 
 
 def summary_stats(frame: pl.DataFrame, value_col: str) -> pl.DataFrame:
@@ -75,7 +75,7 @@ def summary_stats(frame: pl.DataFrame, value_col: str) -> pl.DataFrame:
 
 
 def round_for_display(frame: pl.DataFrame, ndigits: int = 4) -> pl.DataFrame:
-    """Round float columns (via Float64, so float32 artifacts don't leak into the PDF)."""
+    """Round float columns (via Float64, so float32 artifacts don't leak into the report)."""
     return frame.with_columns(pl.col(pl.Float32, pl.Float64).cast(pl.Float64).round(ndigits))
 
 
@@ -126,70 +126,6 @@ def write_html_report(
     print(f"HTML report written to {path}")
 
 
-def table_to_figure(title: str, frame: pl.DataFrame) -> go.Figure:
-    """Render a stats table as a plotly table figure (a PDF page)."""
-    shown = round_for_display(frame)
-    fig = go.Figure(
-        data=[
-            go.Table(
-                header=dict(values=list(shown.columns), fill_color="#eef2f5", font=dict(size=12)),
-                cells=dict(
-                    values=[shown[col].to_list() for col in shown.columns], font=dict(size=12)
-                ),
-            )
-        ]
-    )
-    # Wide enough that no header is truncated; tall enough for all rows.
-    fig.update_layout(title=title, width=1100, height=max(250, 130 + 42 * shown.height))
-    return fig
-
-
-def write_pdf_report(
-    tables: list[tuple[str, pl.DataFrame]],
-    figures: list[tuple[str, go.Figure]],
-    path: Path,
-) -> None:
-    """Write the report as a PDF, one page per table/figure (atomic write)."""
-    title_page = go.Figure().add_annotation(
-        text=(
-            f"{NUM_SCENARIOS} scenarios x {NUM_QUARTERS} quarters, seed {SEED}<br>"
-            "config: configs/macro_baseline.toml<br><br>"
-            "Educational stress test - not a forecast."
-        ),
-        xref="paper",
-        yref="paper",
-        x=0.5,
-        y=0.55,
-        showarrow=False,
-        font=dict(size=16),
-    )
-    title_page.update_layout(
-        title="mc-market-model: stage-1 macro scenario validation",
-        xaxis=dict(visible=False),
-        yaxis=dict(visible=False),
-        paper_bgcolor="white",
-        plot_bgcolor="white",
-    )
-    pages: list[go.Figure] = [
-        title_page,
-        *(table_to_figure(title, table) for title, table in tables),
-        *(fig for _, fig in figures),
-    ]
-
-    writer = PdfWriter()
-    for fig in pages:
-        buf = io.BytesIO()
-        fig.write_image(buf, format="pdf")
-        buf.seek(0)
-        writer.append(PdfReader(buf))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.parent / (path.name + ".tmp")
-    with tmp_path.open("wb") as fh:
-        writer.write(fh)
-    tmp_path.rename(path)
-    print(f"PDF report written to {path} ({len(pages)} pages)")
-
-
 def main() -> None:
     tables: list[tuple[str, pl.DataFrame]] = []
     figures: list[tuple[str, go.Figure]] = []
@@ -201,18 +137,12 @@ def main() -> None:
 
     def add_fig(title: str, fig: go.Figure) -> None:
         figures.append((title, fig))
-        if SHOW_PLOTS_IN_BROWSER:
-            fig.show()
 
-    # --- generate the macro tensor and attach it to a Polars frame ---
-    returns = generate_market_tensor(
+    # --- generate the macro simulation: histories and returns from one call ---
+    result = generate_market_tensor(
         num_scenarios=NUM_SCENARIOS, num_quarters=NUM_QUARTERS, seed=SEED
     )
-    # Same seed -> the same regime histories that generate_market_tensor used internally.
-    histories = PhaseSimulator(TRANSITION_MATRIX).simulate(
-        num_steps=NUM_QUARTERS, num_scenarios=NUM_SCENARIOS, seed=SEED
-    )
-    df = macro_to_polars(histories, returns)
+    df = macro_to_polars(result.histories, result.returns)
 
     # Long format + derived columns: simple return and cumulative value of 1 unit.
     long = (
@@ -235,9 +165,7 @@ def main() -> None:
             ).alias("drawdown")
         )
         .with_columns(
-            pl.col("phase")
-            .map_elements(lambda p: MarketPhase(p).name, return_dtype=pl.String)
-            .alias("phase_name")
+            pl.col("phase").replace_strict(PHASE_NAMES, return_dtype=pl.String).alias("phase_name")
         )
     )
 
@@ -358,8 +286,6 @@ def main() -> None:
     )
     add_table("Mean per-scenario phase counts (share of the 120 quarters)", mean_counts)
 
-    # One plot, one facet (and color) per market phase. No range_x here: a fixed x-range
-    # on a faceted histogram breaks the y-autorange in static (kaleido) export.
     add_fig(
         "Per-scenario market-phase counts (density normalized to 1)",
         px.histogram(
@@ -374,10 +300,9 @@ def main() -> None:
     )
 
     # --- write all outputs ---
-    config_json_text = config_to_json(out_path=CONFIG_JSON)
+    config_json_text = write_config_json(CONFIG_JSON)
     print(f"Config JSON written to {CONFIG_JSON}")
     write_html_report(tables, figures, REPORT_HTML, config_json_text)
-    write_pdf_report(tables, figures, REPORT_PDF)
 
 
 if __name__ == "__main__":

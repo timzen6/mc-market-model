@@ -9,7 +9,7 @@
 # Asset order in every triple: [stocks, bonds, cash].
 # Regime order matters: entry i maps to MarketPhase(i) in src/simulation/market.py.
 #
-# Calibration targets (stage-1 sanity check, see explore/test.py):
+# Calibration targets (stage-1 sanity check, see explore/validate_macro.py):
 # - regime shares ~84 / 10 / 6 % of quarters (NORMAL / DEFLATION / RATE_HIKE)
 # - stocks: median 30y total return +330..+450 % (real CAGR 5.0-5.8 %), median max
 #   drawdown -35..-45 %; the NORMAL drift must compensate crash regimes + volatility drag
@@ -37,3 +37,11 @@ name = "RATE_HIKE"
 mu_annual = [-0.08, -0.15, 0.0075]
 sigma_annual = [0.25, 0.10, 0.005]
 corr_stocks_bonds = 0.7
+
+# Regime transition matrix: one row per regime in the same MarketPhase order
+# (NORMAL, DEFLATION, RATE_HIKE); entry j = probability of moving to regime j
+# next quarter. Each row must sum to 1.
+[transition]
+NORMAL = [0.95, 0.03, 0.02]
+DEFLATION = [0.25, 0.75, 0.0]
+RATE_HIKE = [0.25, 0.0, 0.75]
