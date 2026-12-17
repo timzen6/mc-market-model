@@ -13,6 +13,7 @@ dependencies = [
     "pydantic>=2.0.0",
     "pydantic-settings>=2.0.0",
     "loguru>=0.7.3",
+    "numpy>=2.5.5",
 ]
 
 [project.optional-dependencies]
@@ -28,6 +29,8 @@ dev = [
     "mypy>=1.8.0",
     "pytest>=7.4.0",
     "rust-just>=1.36.0",
+    "kaleido>=1.5.2",
+    "pypdf>=7.4.1",
 ]
 
 [build-system]

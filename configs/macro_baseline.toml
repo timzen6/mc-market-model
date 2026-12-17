@@ -1,0 +1,39 @@
+# Stage 1 macro baseline: annualized REAL (inflation-adjusted) parameters per regime,
+# quoted in SIMPLE-return space (as a retail investor would state them):
+#   mu_annual    = expected annual arithmetic simple return
+#   sigma_annual = annualized volatility of simple returns
+# The generator converts both to quarterly log-return space via lognormal moment
+# matching (see annual_simple_to_quarterly_log in src/simulation/market.py):
+# growth g = (1 + mu_annual) ** 0.25 per quarter, sigma_q = sigma_annual / 2,
+# sigma_log_q = sqrt(ln(1 + sigma_q^2 / g^2)), mu_log_q = ln(g) - sigma_log_q^2 / 2.
+# Asset order in every triple: [stocks, bonds, cash].
+# Regime order matters: entry i maps to MarketPhase(i) in src/simulation/market.py.
+#
+# Calibration targets (stage-1 sanity check, see explore/test.py):
+# - regime shares ~84 / 10 / 6 % of quarters (NORMAL / DEFLATION / RATE_HIKE)
+# - stocks: median 30y total return +330..+450 % (real CAGR 5.0-5.8 %), median max
+#   drawdown -35..-45 %; the NORMAL drift must compensate crash regimes + volatility drag
+# - bonds: ~+55-60 % real over 30y (historical corridor)
+# - cash: ~0.0-0.5 % real p.a., i.e. a visible but small term premium of bonds over cash
+
+[[regimes]]
+name = "NORMAL"
+mu_annual = [0.12, 0.02, 0.003]
+sigma_annual = [0.15, 0.05, 0.008]
+# Mildly negative stock-bond correlation in normal times.
+corr_stocks_bonds = -0.2
+
+[[regimes]]
+name = "DEFLATION"
+# Deflationary crash: equities collapse while government bonds rally (flight to quality).
+# ~3-4 quarters average stay still produce -35..-50 % drawdowns without killing the 30y return.
+mu_annual = [-0.20, 0.10, 0.0]
+sigma_annual = [0.35, 0.08, 0.005]
+corr_stocks_bonds = -0.6
+
+[[regimes]]
+name = "RATE_HIKE"
+# Rate shock: stocks and bonds fall together (2022-style); cash yields a little in real terms.
+mu_annual = [-0.08, -0.15, 0.0075]
+sigma_annual = [0.25, 0.10, 0.005]
+corr_stocks_bonds = 0.7

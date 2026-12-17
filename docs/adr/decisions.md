@@ -26,4 +26,10 @@ Plans in `docs/work/plans/` promote lasting decisions here.
 
 - **Decision:** Simulate with a quarterly time step (Δt = 0.25). All μ/σ parameters are annualized and real (inflation-adjusted); returns are generated as log-returns and converted to simple returns only at the portfolio-engine boundary.
 - **Why:** Quarterly steps capture intra-year drawdowns and volatility clustering at negligible compute cost (30 years = 120 steps); log-returns cannot fall below -100 %; real terms avoid a separate inflation model.
-- **Constraint:** Configs must state annualized real values for μ/α/σ and per-quarter values for factor loadings γ; the market generator must return log-returns, the conversion happens in exactly one place.
+- **Constraint:** Configs must state annualized real values in simple-return space for μ/σ (expected arithmetic simple return and its volatility) and per-quarter values for factor loadings γ; the market generator converts μ/σ to log space exactly once (lognormal moment matching, `annual_simple_to_quarterly_log`), returns log-returns, and the conversion back to simple returns happens only at the portfolio-engine boundary.
+
+## 005. Stage-1 Macro Core: Regime Parameters in TOML Config, Correlated Shocks via Cholesky
+
+- **Decision:** The macro core pairs the 3-regime Markov chain (`PhaseSimulator`) with `generate_macro_returns`, which maps each regime to a quarterly log-drift and a Cholesky factor of the quarterly log-covariance and applies them per (trace, quarter) via fancy indexing. Regime μ/σ/correlation values live only in `configs/macro_baseline.toml` (ordered by `MarketPhase`) and are quoted in simple-return space; `annual_simple_to_quarterly_log` converts them to quarterly log space via lognormal moment matching (g = (1+μ)^0.25, σ_log_q = √(ln(1 + (σ/2)²/g²)), μ_log_q = ln(g) − σ_log_q²/2). Cash is uncorrelated with stocks and bonds; stock–bond correlation is regime-dependent.
+- **Why:** Keeps all parameter values reproducible in configs (never hardcoded), makes the return tensor `[traces, quarters, 3]` in `float32` independent of capital/strategy, and lets drawdowns emerge organically from drift plus regime persistence.
+- **Constraint:** `load_regime_params` must reject configs whose regime order does not match `MarketPhase`; the macro tensor stays log-returns in `float32` until the portfolio-engine boundary.
