@@ -33,7 +33,8 @@ mc-market-model/
 
 Report generation is orchestrated by `src/portfolio/report.py`. Shared contracts live in
 `report_model.py`, table preparation in `report_tables.py`, number formatting in
-`report_format.py`, and Plotly rendering in `report_plots.py`.
+`report_format.py`, and Plotly rendering in `report_plots.py`. Report design and
+refactoring lessons are collected in [`learnings.md`](learnings.md).
 
 ## Core Principles
 

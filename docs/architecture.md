@@ -16,6 +16,9 @@ configs under `configs/` and are not duplicated here.
 - **Quarterly time step** (Δt = 0.25): 30 years = 120 steps — enough to capture
   intra-year drawdowns and volatility clustering, cheap enough for 10,000 traces.
 
+Practical lessons behind these principles are collected in
+[`learnings.md`](learnings.md).
+
 ## Three decoupled layers
 
 ```text

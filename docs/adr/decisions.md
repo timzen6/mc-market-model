@@ -2,7 +2,8 @@
 
 Single-file ADR log. Append new entries at the bottom with the next sequential number.
 Keep entries short: **Decision**, **Why**, **Constraint** (rules that follow from it).
-Plans in `docs/work/plans/` promote lasting decisions here.
+Plans in `docs/work/plans/` promote lasting decisions here. Cross-cutting engineering
+and report lessons are collected in [`../learnings.md`](../learnings.md).
 
 ## 001. Atomic Writes for Local Data in `data/`
 

@@ -83,4 +83,5 @@ uv run just app
 - `AGENTS.md` — AI agent conventions & rules (loaded via `opencode.jsonc` instructions)
 
 See [`docs/architecture.md`](docs/architecture.md) for the pipeline design and
-roadmap, and `AGENTS.md` for project-specific coding guidelines.
+roadmap, and `AGENTS.md` for project-specific coding guidelines. Engineering and product
+lessons are collected in [`docs/learnings.md`](docs/learnings.md).
