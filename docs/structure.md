@@ -19,11 +19,13 @@ mc-market-model/
 │   ├── main.py                # CLI entrypoint (loguru initialized here, once)
 │   ├── settings.py            # pydantic-settings configuration (src/settings.py)
 │   ├── simulation/            # market generator: regimes, factors, archetypes, stocks
+│   ├── portfolio/             # engine, evaluation, Kelly baseline, HTML reporting
 │   └── app/                   # OPTIONAL Streamlit MVC skeleton — removable in pure-Python projects
 │       ├── 00_Startpage.py    #   app entry script (thin)
 │       ├── pages/             #   thin controllers: wire logic to views, no calculations
 │       ├── logic/             #   pure-Python data/processing layer (no st.* calls)
 │       └── views/             #   pure rendering (st.* / Plotly), receives prepared data
+├── explore/                   # validation scripts and portfolio_report.py CLI
 ├── tests/                     # Pytest suite
 ├── data/                      # local data files (gitignored except .gitkeep)
 └── docs/                      # this documentation (see docs/README.md)

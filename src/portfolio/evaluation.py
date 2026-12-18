@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 import polars as pl
+from loguru import logger
 
 from src.portfolio.engine import (
     RISKY_ASSETS,
@@ -190,6 +191,12 @@ def run_allocation_grid(
     summaries: list[pl.DataFrame] = []
     for case_name, quarterly_inflow in cashflow_cases.items():
         for mode in modes:
+            logger.info(
+                "Running allocation grid: case={}, mode={}, allocations={}",
+                case_name,
+                mode.value,
+                len(weights_grid),
+            )
             for weights in weights_grid:
                 config = PortfolioConfig(
                     start_capital=start_capital,

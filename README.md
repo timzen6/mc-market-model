@@ -57,6 +57,9 @@ uv run just check
 # Run the test suite
 uv run just test
 
+# Build the portfolio grid report (compute-intensive baseline config)
+uv run python explore/portfolio_report.py --config configs/portfolio_baseline.toml --output data/portfolio_report.html
+
 # Launch the Streamlit app
 uv run just app
 ```
@@ -65,11 +68,13 @@ uv run just app
 
 - `src/` — package source
   - `src/simulation/` — market generator (regime Markov chain, factors, archetypes)
+  - `src/portfolio/` — portfolio engine, evaluation, Kelly baseline, and HTML reporting
   - `src/main.py` — CLI entrypoint (loguru initialized here, once)
   - `src/settings.py` — pydantic-settings configuration
   - `src/app/` — optional Streamlit MVC skeleton: thin page entrypoints like
     `00_Startpage.py`, pure-Python `logic/`, rendering `views/`, extra pages in `pages/`
 - `configs/` — scenario/parameter files (YAML/TOML)
+- `explore/` — reproducible validation and portfolio HTML report scripts
 - `tests/` — Pytest suite
 - `data/` — local data files (gitignored except `.gitkeep`)
 - `docs/` — documentation: architecture ([`docs/architecture.md`](docs/architecture.md)),

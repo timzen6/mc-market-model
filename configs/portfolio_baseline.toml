@@ -1,0 +1,16 @@
+# V1 portfolio report: all values are real (inflation-adjusted).
+# Cash flows occur at quarter end. Educational stress test, not a forecast.
+seed = 42
+num_scenarios = 10_000
+num_quarters = 120
+start_capital = 10_000.0
+eval_years = [10, 20, 30]
+grid_step = 0.05
+kelly_gammas = [1.0, 2.0, 3.0, 4.0, 5.0]
+modes = ["buy_and_hold", "hard_rebalancing"]
+reference_weights = [0.6, 0.3, 0.1] # stocks, bonds, cash
+
+[cashflow_cases]
+lump_sum = 0.0
+savings = 250.0
+withdrawal = -250.0

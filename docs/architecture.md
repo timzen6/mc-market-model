@@ -23,10 +23,10 @@ configs under `configs/` and are not duplicated here.
 │  Market         │    │  Portfolio &             │    │  Evaluation     │
 │  generator      │───▶│  strategy engine         │───▶│  layer          │
 │                 │    │                          │    │                 │
-│ 3D return tensor│    │ initial capital,         │    │ metrics over    │
-│ [traces, qtrs,  │    │ quarterly savings plan,  │    │ all traces:     │
+│ 3D return tensor│    │ initial capital,         │    │ full scenario   │
+│ [traces, qtrs,  │    │ quarter-end cash flows,  │    │ distributions:  │
 │  assets]        │    │ target allocation,       │    │ median + 10th/  │
-│ independent of  │    │ penalties (optional)     │    │ 25th percentile │
+│ independent of  │    │ buy-hold / hard rebal.   │    │ 25th percentile │
 │ capital/strategy│    │                          │    │                 │
 └─────────────────┘    └──────────────────────────┘    └─────────────────┘
 ```
@@ -41,12 +41,29 @@ configs under `configs/` and are not duplicated here.
    - **Archetypes & individual stocks:** each archetype loads on the simulated world
      market, the rate-shock regime and the theme factors; each synthetic individual
      stock adds idiosyncratic noise and rare thesis-break jumps.
-2. **Portfolio & strategy engine** — applies initial capital, quarterly savings plan,
-   target allocation (buy-and-hold, rebalancing, half-Kelly, cashflow rebalancing) and
-   optional flat rebalancing penalties to the generated paths.
-3. **Evaluation layer** — computes core metrics across all traces (median plus 10th
-   and 25th percentile): real CAGR and final wealth, max drawdown, time-under-water,
-   cashflow-rebalancing ratio, annual turnover.
+2. **Portfolio & strategy engine** — V1 applies initial capital, quarter-end cash flows,
+   and target allocations with buy-and-hold or hard quarterly rebalancing. Positive
+   buy-and-hold flows follow target weights; withdrawals are proportional to drifted
+   holdings. Hard rebalancing restores target weights after each flow. Withdrawal ruin
+   is permanent and cannot produce negative holdings.
+3. **Evaluation layer** — V1 computes full scenario distributions, terminal wealth and
+   multiples, TWR CAGR, raw-wealth max drawdown, ruin, cash-flow-sufficiency, and
+   stocks/bonds sale volumes at configured evaluation years. Time-under-water, IRR/MWR,
+   costs, and threshold rebalancing remain future extensions.
+
+### V1 interfaces and report
+
+- `generate_market_tensor` returns log returns `[scenarios, quarters, 3]` in asset order
+  `(stocks, bonds, cash)`; `run_portfolio` converts them to growth factors only at this
+  boundary and returns post-flow wealth `[N, T]`, pre-flow TWR factors `[N, T]`, sale
+  volumes `[N, T, 3]`, sufficiency flags `[N, T]`, and a five-path post-trade audit.
+- `evaluate_portfolio` retains scenario-level distributions and Polars summaries.
+  `run_allocation_grid` reuses one market tensor and retains only compact summaries.
+- The static Kelly/Merton baseline uses stationary config-derived moments; it is a
+  one-period approximation, not a regime-dynamic optimum. Raw-wealth drawdown includes
+  cash-flow effects and is labeled accordingly in the HTML report.
+- `explore/portfolio_report.py` renders reference distributions/audits, Kelly comparisons,
+  grid heatmaps, and Pareto fronts from the TOML files in `configs/`.
 
 ## Asset universe
 
@@ -67,16 +84,14 @@ benchmark is block-bootstrapping historical 4-quarter blocks from real market da
 
 ## Roadmap
 
-1. **Stage 1:** macro baseline (Markov regimes) + sanity checks on world/bonds/cash.
+1. **Stage 1:** macro baseline (Markov regimes) + sanity checks on world/bonds/cash — implemented.
 2. **Stage 2:** theme factors + all archetypes incl. category plausibility checks.
-3. **Stage 3:** portfolio engine & strategies (capital, savings plan, cashflow
-   rebalancing, full rebalancing, half-Kelly).
+3. **Portfolio V1:** capital, savings/withdrawals, buy-and-hold, hard rebalancing,
+   evaluation, static Kelly baseline, and grid report — implemented. Advanced cashflow
+   strategies and rolling Kelly remain future work.
 4. **Stage 4:** individual-stock ensembles & friction penalties.
 
 ## Open design questions
 
-- Exact data structure of the interface between market generator and portfolio engine.
-- Half-Kelly definition: Kelly on the *true* simulation parameters (theoretical optimum)
-  vs. *rolling estimated* parameters (realistic estimation-error risk).
-- Rebalancing rules: thresholds (e.g. ±5 % bands) vs. fixed periodic dates, and
-  cashflow allocation logic.
+- Rolling estimated Kelly parameters versus the static config-derived V1 baseline.
+- Threshold rebalancing bands, transaction-cost proxies, and tax treatment.
