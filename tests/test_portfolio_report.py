@@ -52,15 +52,22 @@ def test_small_report_builds_all_panels_and_writes_atomically(tmp_path: Path) ->
 
     html = output_path.read_text()
     assert "Portfolio Engine V1" in html
-    assert DISCLAIMER in html
-    assert "Static Kelly/Merton" in html
+    assert html.count(DISCLAIMER) == 1
+    assert "How to read this report" in html
+    assert "Reference portfolio scorecard" in html
+    assert "Static Kelly/Merton baseline" in html
+    assert "Cash-flow case: savings" in html
+    assert "Cash-flow case: withdrawal" in html
+    assert "Deposits can mask losses" in html
+    assert "Multiples are N/A" in html
+    assert "Reference details — full percentiles and post-trade audit" in html
+    assert "Kelly outcomes in this scenario" in html
     assert "Pareto front" in html
     assert "raw post-cash-flow wealth" in html
     assert "gamma_1" in html
-    assert "savings" in html
-    assert "withdrawal" in html
     assert "N/A" in html
     assert "Run &amp; market configuration" in html
+    assert html.count("<details>") == 12
     assert not output_path.with_name(output_path.name + ".tmp").exists()
 
 
