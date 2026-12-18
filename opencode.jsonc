@@ -1,8 +1,8 @@
 {
   "$schema": "https://opencode.ai/config.json",
   // Default model for the build agent; small_model handles lightweight tasks (titles, summaries)
-  "model": "mistral/mistral-large-4",
-  "small_model": "mistral/mistral-small-2603",
+  "model": "mistral/mistral-5-flash",
+  "small_model": "mistral/mistral-5-nano",
   // Always-on instruction files — repo invariants live here (AGENTS.md), not in skills
   "instructions": [
     "AGENTS.md"

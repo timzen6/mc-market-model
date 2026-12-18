@@ -1029,6 +1029,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "loguru" },
+    { name = "numpy" },
     { name = "polars" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1043,6 +1044,8 @@ ui = [
 [package.dev-dependencies]
 dev = [
     { name = "mypy" },
+    { name = "pandas" },
+    { name = "plotly" },
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "ruff" },
@@ -1052,6 +1055,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "loguru", specifier = ">=0.7.3" },
+    { name = "numpy", specifier = ">=2.5.5" },
     { name = "plotly", marker = "extra == 'ui'", specifier = ">=5.18.0" },
     { name = "polars", specifier = ">=0.20.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
@@ -1063,6 +1067,8 @@ provides-extras = ["ui"]
 [package.metadata.requires-dev]
 dev = [
     { name = "mypy", specifier = ">=1.8.0" },
+    { name = "pandas", specifier = ">=2.0.0" },
+    { name = "plotly", specifier = ">=5.18.0" },
     { name = "pre-commit", specifier = ">=3.6.0" },
     { name = "pytest", specifier = ">=7.4.0" },
     { name = "ruff", specifier = ">=0.1.0" },
