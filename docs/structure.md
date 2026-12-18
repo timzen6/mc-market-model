@@ -13,13 +13,13 @@ mc-market-model/
 ├── opencode.jsonc             # OpenCode config (JSONC, comments allowed): instructions + permission allowlists
 ├── .opencode/commands/        # Custom OpenCode slash commands (plan-feature, implement-plan, ship, sync-template)
 ├── pyproject.toml             # uv project, deps, Ruff/MyPy/Pytest config
-├── justfile                   # task runner: just check / just test / just app / just pc
+├── justfile                   # task runner: just check / just test / just report / just app / just pc
 ├── configs/                   # scenario & parameter files (YAML/TOML) for reproducible runs
 ├── src/
 │   ├── main.py                # CLI entrypoint (loguru initialized here, once)
 │   ├── settings.py            # pydantic-settings configuration (src/settings.py)
 │   ├── simulation/            # market generator: regimes, factors, archetypes, stocks
-│   ├── portfolio/             # engine, evaluation, Kelly baseline, HTML reporting
+│   ├── portfolio/             # engine, evaluation, Kelly baseline, modular HTML reporting
 │   └── app/                   # OPTIONAL Streamlit MVC skeleton — removable in pure-Python projects
 │       ├── 00_Startpage.py    #   app entry script (thin)
 │       ├── pages/             #   thin controllers: wire logic to views, no calculations
@@ -30,6 +30,10 @@ mc-market-model/
 ├── data/                      # local data files (gitignored except .gitkeep)
 └── docs/                      # this documentation (see docs/README.md)
 ```
+
+Report generation is orchestrated by `src/portfolio/report.py`. Shared contracts live in
+`report_model.py`, table preparation in `report_tables.py`, number formatting in
+`report_format.py`, and Plotly rendering in `report_plots.py`.
 
 ## Core Principles
 

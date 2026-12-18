@@ -9,14 +9,13 @@ from explore.portfolio_report import build_parser
 from src.portfolio.report import (
     DEFAULT_PORTFOLIO_CONFIG,
     DISCLAIMER,
-    _frame_html,
-    _grid_panel,
-    _heatmap,
-    _pareto_figure,
     build_report_data,
     load_report_config,
     write_html_report,
 )
+from src.portfolio.report_format import frame_html
+from src.portfolio.report_plots import heatmap, pareto_figure
+from src.portfolio.report_tables import grid_panel
 
 SMALL_CONFIG = """\
 seed = 7
@@ -55,12 +54,12 @@ def test_small_report_builds_compact_final_year_layout(tmp_path: Path) -> None:
     withdrawal = next(run for run in data.reference_runs if run.case_name == "withdrawal")
     assert withdrawal.summary.get_column("median_twr_cagr").null_count() == 2
 
-    panel = _grid_panel(data, config.cashflow_cases[0], config.modes[0], 2)
-    heatmap = _heatmap(panel, "max_drawdown_q90", "Risk", data.kelly)
-    assert heatmap.layout.height == 480
-    assert heatmap.layout.margin.t == 95
-    assert heatmap.layout.template.layout.paper_bgcolor == "white"
-    pareto = _pareto_figure(panel, [], 2, "Pareto", y_column="median_multiple")
+    panel = grid_panel(data, config.cashflow_cases[0], config.modes[0], 2)
+    heatmap_figure = heatmap(panel, "max_drawdown_q90", "Risk", data.kelly)
+    assert heatmap_figure.layout.height == 480
+    assert heatmap_figure.layout.margin.t == 95
+    assert heatmap_figure.layout.template.layout.paper_bgcolor == "white"
+    pareto = pareto_figure(panel, [], 2, "Pareto", y_column="median_multiple")
     assert pareto.layout.yaxis.ticksuffix == "x"
     assert pareto.layout.xaxis.tickformat == ".0%"
 
@@ -126,7 +125,7 @@ def test_table_numbers_are_human_readable() -> None:
             "Year": [30, None],
         }
     )
-    html = _frame_html(frame)
+    html = frame_html(frame)
     assert "34,972" in html
     assert "40.6%" in html
     assert "3.50x" in html
