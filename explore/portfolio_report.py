@@ -1,4 +1,4 @@
-"""Build the V1 portfolio grid report from reproducible TOML configuration."""
+"""Build the focused portfolio strategy report from reproducible TOML configuration."""
 
 import argparse
 import sys

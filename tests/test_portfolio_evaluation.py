@@ -98,6 +98,11 @@ def test_withdrawal_summary_handles_ruin_zero_quantile_and_null_multiples() -> N
     assert evaluation.scenario_metrics.get_column("twr_cagr").null_count() == 3
 
 
+def test_withdrawal_calibration_is_four_percent_annualized() -> None:
+    config = PortfolioConfig(10_000.0, -100.0, WEIGHTS, StrategyMode.BUY_AND_HOLD)
+    assert abs(config.quarterly_inflow) * 4 / config.start_capital == 0.04
+
+
 def test_multiple_evaluation_years_and_invalid_horizons() -> None:
     result = manual_result(wealth=[[100.0] * 8, [100.0] * 8], twr=[[1.0] * 8, [1.0] * 8])
     config = PortfolioConfig(100.0, 0.0, WEIGHTS, StrategyMode.BUY_AND_HOLD)

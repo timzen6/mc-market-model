@@ -1,4 +1,4 @@
-"""Reproducible CLI/HTML reporting for the V1 portfolio vertical slice."""
+"""Focused strategy comparison report with wealth fan charts over time."""
 
 import json
 import tomllib
@@ -17,27 +17,19 @@ from src.portfolio.engine import (
     StrategyMode,
     run_portfolio,
 )
-from src.portfolio.evaluation import (
-    allocation_grid,
-    evaluate_portfolio,
-    run_allocation_grid,
-)
+from src.portfolio.evaluation import evaluate_portfolio
 from src.portfolio.kelly import kelly_allocations, stationary_simple_moments
-from src.portfolio.report_format import MODE_LABELS, frame_html
+from src.portfolio.report_format import MODE_LABELS, format_value, frame_html
 from src.portfolio.report_model import CashflowCase, ReportConfig, ReportData, StrategyRun
-from src.portfolio.report_plots import distribution_histogram, heatmap, pareto_figure
+from src.portfolio.report_plots import fan_chart, fan_y_range, overlay_chart
 from src.portfolio.report_tables import (
-    METRIC_LABELS,
-    SUMMARY_COLUMNS,
-    audit_frame,
     case_explanation,
-    grid_panel,
-    key_takeaways,
-    labeled_summary,
+    comparison_table,
+    setup_cashflows,
+    strategy_label,
 )
 from src.simulation.market import (
     DEFAULT_MACRO_CONFIG,
-    MarketPhase,
     generate_market_tensor,
     load_regime_params,
     load_transition_matrix,
@@ -51,9 +43,9 @@ DISCLAIMER = (
 )
 
 
-def _weight_triple(values: list[float]) -> tuple[float, float, float]:
+def _weight_triple(values: list[float], field: str) -> tuple[float, float, float]:
     if len(values) != 3:
-        raise ValueError("reference_weights must contain stocks, bonds, and cash.")
+        raise ValueError(f"{field} must contain stocks, bonds, and cash.")
     return (float(values[0]), float(values[1]), float(values[2]))
 
 
@@ -64,17 +56,19 @@ def load_report_config(path: Path) -> ReportConfig:
         CashflowCase(name=str(name), quarterly_inflow=float(inflow))
         for name, inflow in raw["cashflow_cases"].items()
     )
+    strategy_weights = tuple(
+        _weight_triple(weights, "strategy_weights") for weights in raw["strategy_weights"]
+    )
     return ReportConfig(
         seed=int(raw["seed"]),
         num_scenarios=int(raw["num_scenarios"]),
         num_quarters=int(raw["num_quarters"]),
         start_capital=float(raw["start_capital"]),
         eval_years=tuple(int(year) for year in raw["eval_years"]),
-        grid_step=float(raw["grid_step"]),
         kelly_gammas=tuple(float(gamma) for gamma in raw["kelly_gammas"]),
         modes=tuple(StrategyMode(str(mode)) for mode in raw["modes"]),
         cashflow_cases=cases,
-        reference_weights=_weight_triple(raw["reference_weights"]),
+        strategy_weights=strategy_weights,
     )
 
 
@@ -84,9 +78,6 @@ def _run_strategy(
     case: CashflowCase,
     mode: StrategyMode,
     weights: tuple[float, float, float],
-    label: str,
-    gamma: float | None,
-    keep_details: bool,
 ) -> StrategyRun:
     config = PortfolioConfig(
         start_capital=report_config.start_capital,
@@ -98,19 +89,17 @@ def _run_strategy(
     evaluation = evaluate_portfolio(result, config, report_config.eval_years)
     return StrategyRun(
         case_name=case.name,
-        label=label,
+        label=strategy_label(weights),
         config=config,
-        gamma=gamma,
         summary=evaluation.summary,
-        scenario_metrics=evaluation.scenario_metrics if keep_details else None,
-        trace_audit=result.trace_audit if keep_details else None,
+        wealth_path=result.wealth_path,
     )
 
 
 def build_report_data(
     config: ReportConfig, market_config_path: Path = DEFAULT_MACRO_CONFIG
 ) -> ReportData:
-    """Generate one market tensor and reuse it for every strategy comparison."""
+    """Generate one market tensor and reuse it for every focused strategy."""
     logger.info(
         "Generating {} scenarios x {} quarters with seed {}",
         config.num_scenarios,
@@ -123,88 +112,47 @@ def build_report_data(
         seed=config.seed,
         config_path=market_config_path,
     )
-    regimes = load_regime_params(market_config_path)
-    transition = load_transition_matrix(market_config_path)
-    moments = stationary_simple_moments(regimes, transition)
-    kelly = kelly_allocations(moments, config.kelly_gammas)
-    cases = {case.name: case.quarterly_inflow for case in config.cashflow_cases}
-
-    logger.info("Running full allocation grid")
-    grid = run_allocation_grid(
-        log_returns=market.returns,
-        start_capital=config.start_capital,
-        cashflow_cases=cases,
-        modes=config.modes,
-        eval_years=config.eval_years,
-        step=config.grid_step,
+    moments = stationary_simple_moments(
+        load_regime_params(market_config_path), load_transition_matrix(market_config_path)
     )
-
-    reference_runs = [
-        _run_strategy(
-            market.returns,
-            config,
-            case,
-            mode,
-            config.reference_weights,
-            "reference",
-            None,
-            keep_details=True,
-        )
+    kelly = kelly_allocations(moments, config.kelly_gammas)
+    strategies = [
+        _run_strategy(market.returns, config, case, mode, weights)
         for case in config.cashflow_cases
+        for weights in config.strategy_weights
         for mode in config.modes
     ]
-    kelly_runs = [
-        _run_strategy(
-            market.returns,
-            config,
-            case,
-            mode,
-            allocation.weights,
-            f"gamma_{allocation.gamma:g}",
-            allocation.gamma,
-            keep_details=False,
-        )
-        for case in config.cashflow_cases
-        for mode in config.modes
-        for allocation in kelly
-    ]
-    logger.info("Portfolio calculations complete")
+    logger.info("Completed {} focused strategy runs", len(strategies))
     return ReportData(
         config=config,
         market_config_path=market_config_path,
-        market=market,
-        moments=moments,
         kelly=kelly,
-        grid=grid,
-        reference_runs=reference_runs,
-        kelly_runs=kelly_runs,
+        strategies=strategies,
     )
 
 
 def write_html_report(data: ReportData, output_path: Path) -> None:
-    """Render tables and figures, then atomically replace the target HTML file."""
+    """Render the focused setup, comparisons, and wealth-time visualizations."""
+    config = data.config
+    final_year = max(config.eval_years)
+    intermediate_years = tuple(year for year in config.eval_years if year != final_year)
+    asset_order = " / ".join(ASSET_NAMES)
+    strategy_labels = [strategy_label(weights) for weights in config.strategy_weights]
     portfolio_config = {
-        "seed": data.config.seed,
-        "num_scenarios": data.config.num_scenarios,
-        "num_quarters": data.config.num_quarters,
-        "start_capital": data.config.start_capital,
-        "eval_years": data.config.eval_years,
-        "grid_step": data.config.grid_step,
-        "kelly_gammas": data.config.kelly_gammas,
-        "modes": [mode.value for mode in data.config.modes],
-        "cashflow_cases": {case.name: case.quarterly_inflow for case in data.config.cashflow_cases},
-        "reference_weights": data.config.reference_weights,
+        "seed": config.seed,
+        "num_scenarios": config.num_scenarios,
+        "num_quarters": config.num_quarters,
+        "start_capital": config.start_capital,
+        "eval_years": config.eval_years,
+        "kelly_gammas": config.kelly_gammas,
+        "modes": [mode.value for mode in config.modes],
+        "cashflow_cases": {case.name: case.quarterly_inflow for case in config.cashflow_cases},
+        "strategy_weights": config.strategy_weights,
     }
     with data.market_config_path.open("rb") as handle:
         market_config = tomllib.load(handle)
     config_json = json.dumps({"portfolio": portfolio_config, "market": market_config}, indent=2)
-    reference_weights = ", ".join(
-        f"{name} {weight:.0%}"
-        for name, weight in zip(ASSET_NAMES, data.config.reference_weights, strict=True)
-    )
 
-    final_year = max(data.config.eval_years)
-    intermediate_years = tuple(year for year in data.config.eval_years if year != final_year)
     parts = [
         "<!doctype html><html><head><meta charset='utf-8'><style>",
         "body{font-family:sans-serif;max-width:1400px;margin:auto;padding:1.5rem;line-height:1.45}",
@@ -212,7 +160,10 @@ def write_html_report(data: ReportData, output_path: Path) -> None:
         ".stats td,.stats th{border:1px solid #ddd;padding:0.25rem;"
         "text-align:right;white-space:nowrap}",
         ".warning{background:#fff4ce;padding:0.8rem;border-left:4px solid #d49a00}",
-        ".takeaways{background:#f4f7fb;border-left:4px solid #356aa0;padding:0.8rem 1rem}",
+        ".setup{background:#f4f7fb;border-left:4px solid #356aa0;padding:0.8rem 1rem}",
+        ".setup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0.6rem}",
+        ".setup-card{background:white;padding:0.6rem;border:1px solid #dce3ec}",
+        ".setup-card b{display:block;color:#456;margin-bottom:0.2rem}",
         ".table-wrap{overflow:auto;max-height:28rem;margin-bottom:1rem}",
         ".plot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(520px,1fr));gap:1rem}",
         ".plot-card{min-width:0;overflow:hidden}",
@@ -221,7 +172,7 @@ def write_html_report(data: ReportData, output_path: Path) -> None:
         "pre{background:#f5f5f5;padding:1rem;overflow:auto}",
         "@media(max-width:600px){.plot-grid{grid-template-columns:1fr}}",
         "</style></head><body>",
-        "<h1>Portfolio Engine V1</h1>",
+        "<h1>Focused Portfolio Strategy Report</h1>",
         f"<p class='warning'>{DISCLAIMER}</p>",
     ]
     figure_count = 0
@@ -241,328 +192,112 @@ def write_html_report(data: ReportData, output_path: Path) -> None:
         )
         figure_count += 1
 
-    parts.append("<section class='takeaways'>")
-    parts.append(f"<h2>Key takeaways — {final_year} years</h2>")
-    parts.append(
-        "<p>Within each cash-flow case, across both modes and all grid allocations. "
-        "The last objective requires q90 raw max DD ≤ 50%. These are simulation "
-        "extrema, not recommendations.</p>"
+    parts.append("<section class='setup'><h2>Setup</h2><div class='setup-grid'>")
+    setup_cards = (
+        ("Start capital", format_value(config.start_capital, "currency")),
+        (
+            "Horizon",
+            f"{config.num_quarters // 4} years / {config.num_quarters} quarters",
+        ),
+        ("Scenarios", f"{config.num_scenarios:,}"),
+        ("Evaluation years", ", ".join(f"{year}y" for year in config.eval_years)),
     )
-    add_table("Best grid allocations at the final evaluation year", key_takeaways(data, final_year))
-    parts.append("</section>")
+    for label, value in setup_cards:
+        parts.append(f"<div class='setup-card'><b>{escape(label)}</b>{escape(value)}</div>")
+    parts.append("</div>")
+    add_table("Cashflow cases and total contributed capital", setup_cashflows(config))
+    parts.append(
+        f"<p><b>Allocations ({escape(asset_order)}):</b> {escape(' · '.join(strategy_labels))}</p>"
+    )
+    modes_text = " · ".join(MODE_LABELS[mode.value] for mode in config.modes)
+    parts.append(f"<p><b>Modes:</b> {escape(modes_text)}</p></section>")
 
     parts.append("<details><summary>How to read this report</summary><ul>")
     parts.append(
-        "<li>Each market scenario is one simulated path. Results are grouped by "
-        "<b>cash-flow case</b> and <b>mode</b>; percentiles describe "
-        f"{data.config.num_scenarios:,} paths, not a forecast or confidence interval.</li>"
+        "<li>Fan bands show q10–q90 and q25–q75 across simulated paths. The solid "
+        "black line is the median; the gray dashed line is cumulated contributed capital.</li>"
     )
     parts.append(
-        "<li><b>Median</b> is typical. <b>q10</b> is the bad tail: 10% of paths are "
-        "lower. <b>q90 max drawdown</b> is the severe tail: 10% have a larger loss.</li>"
+        "<li>Thin colored lines are real q05 and q95 outlier paths with scenario IDs. "
+        "Both modes of an allocation share the same Y scale.</li>"
     )
     parts.append(
-        "<li><b>TWR CAGR</b> removes cash-flow timing and is N/A for withdrawals. "
-        "<b>Raw max drawdown</b> uses raw post-cash-flow wealth, so deposits and "
-        "withdrawals affect it. <b>Multiple</b> is wealth divided by total paid in "
-        "and is N/A for withdrawals.</li>"
+        "<li>Overlay lines show median (solid) and q10 (dashed) for all three "
+        "allocations in Hard rebalancing. Higher wealth and lower drawdown are better.</li>"
     )
     parts.append(
-        "<li><b>Buy-and-hold</b> lets weights drift; <b>hard rebalancing</b> restores "
-        "targets quarterly. <b>Inflow-only share</b> applies to hard rebalancing "
-        "with deposits.</li>"
+        "<li>Multiples divide wealth by contributed capital at each evaluation year. "
+        "Raw max drawdown includes cash-flow effects. Sales are median cumulative "
+        "stocks/bonds volumes per path and are shown only for Hard rebalancing.</li>"
     )
-    parts.append(
-        "<li>Heatmaps leave infeasible cells blank. Diamonds mark Kelly γ=1..5. "
-        "On Pareto charts, top left is better and the line joins allocations not "
-        "beaten on both measures.</li>"
-    )
-    parts.append(
-        "<li>Every strategy reuses the same seeded market paths. Mean log wealth "
-        "excludes zero-wealth paths; sale volumes exclude cash.</li></ul></details>"
-    )
-    parts.append("<details><summary>Run &amp; market configuration</summary>")
+    parts.append("</ul></details>")
+    parts.append("<details><summary>Full config JSON</summary>")
     parts.append(f"<pre>{escape(config_json)}</pre></details>")
 
-    scorecard = (
-        pl.concat([labeled_summary(run) for run in data.reference_runs])
-        .filter(pl.col("eval_year") == final_year)
-        .with_columns(pl.col("mode").replace_strict(MODE_LABELS, return_dtype=pl.String))
-        .sort(["case", "mode"])
-        .select(
-            [
-                "case",
-                "mode",
-                "eval_year",
-                "median_wealth",
-                "wealth_q10",
-                "median_multiple",
-                "multiple_q10",
-                "median_twr_cagr",
-                "max_drawdown_q90",
-                "ruin_rate",
-                "cf_rebal_sufficient_share",
-            ]
-        )
-        .rename(
-            {
-                "case": "Case",
-                "mode": "Mode",
-                "eval_year": "Year",
-                "median_wealth": "Median wealth",
-                "wealth_q10": "q10 wealth",
-                "median_multiple": "Median multiple",
-                "multiple_q10": "q10 multiple",
-                "median_twr_cagr": "Median TWR CAGR",
-                "max_drawdown_q90": "q90 max DD (raw)",
-                "ruin_rate": "Ruin rate",
-                "cf_rebal_sufficient_share": "Inflow-only share",
-            }
-        )
-    )
-    parts.append(f"<h2>Reference scorecard — {final_year} years</h2>")
+    parts.append("<details><summary>Static Kelly reference (one-period approximation)</summary>")
     parts.append(
-        f"<p>Reference weights: {escape(reference_weights)}. Each cash-flow case "
-        "places Buy-and-hold next to Hard rebalancing; q10/q90 columns show bad tails.</p>"
-    )
-    add_table("Final-year outcomes: Buy-and-hold vs Hard rebalancing", scorecard)
-
-    parts.append("<h2>Static Kelly/Merton baseline</h2>")
-    parts.append(
-        "<p>Diamond markers show these config-derived, one-period allocations. "
-        "They are learning benchmarks, not regime-dynamic optima or recommendations.</p>"
+        "<p>Config-derived learning reference only; it is not a regime-dynamic "
+        "optimum or a recommendation. The three fixed strategies above drive the report.</p>"
     )
     kelly_frame = pl.DataFrame(
         [
             {
-                "gamma": allocation.gamma,
-                "w_stocks": allocation.weights[0],
-                "w_bonds": allocation.weights[1],
-                "w_cash": allocation.weights[2],
-                "utility": allocation.utility,
+                "Gamma": allocation.gamma,
+                "Stocks": allocation.weights[0],
+                "Bonds": allocation.weights[1],
+                "Cash": allocation.weights[2],
+                "Utility": allocation.utility,
             }
             for allocation in data.kelly
         ]
     )
-    add_table(
-        "Kelly allocations (gamma, weights, and quadratic utility)",
-        kelly_frame.rename(
-            {
-                "gamma": "Gamma",
-                "w_stocks": "Stocks",
-                "w_bonds": "Bonds",
-                "w_cash": "Cash",
-                "utility": "Utility",
-            }
-        ),
-    )
-    parts.append("<details><summary>Kelly model inputs and limitations</summary>")
-    parts.append(
-        "<p>Moments mix the configured regimes using stationary probabilities and "
-        "include between-regime variance. Cash is treated as risk-free at its mean "
-        "return only for this baseline; simulated portfolio cash returns are unchanged.</p>"
-    )
-    add_table(
-        "Stationary regime probabilities",
-        pl.DataFrame(
-            {
-                "regime": [phase.name for phase in MarketPhase],
-                "probability": data.moments.regime_probabilities,
-            }
-        ),
-    )
-    add_table(
-        "Stationary quarterly simple-return means",
-        pl.DataFrame({"asset": ASSET_NAMES, "mean": data.moments.mean}),
-    )
+    add_table("Static Kelly allocations", kelly_frame)
     parts.append("</details>")
 
-    grid_size = len(allocation_grid(data.config.grid_step))
-    for case in data.config.cashflow_cases:
-        case_runs = [run for run in data.reference_runs if run.case_name == case.name]
-        kelly_case_runs = [run for run in data.kelly_runs if run.case_name == case.name]
-        if case.quarterly_inflow >= 0.0:
-            median_column, q10_column = "median_multiple", "multiple_q10"
-        else:
-            median_column, q10_column = "median_wealth", "wealth_q10"
+    for case in config.cashflow_cases:
+        case_runs = [run for run in data.strategies if run.case_name == case.name]
         parts.append(f"<h2>Cash-flow case: {escape(case.name)}</h2>")
         parts.append(f"<p>{escape(case_explanation(case))}</p>")
-        parts.append(f"<h3>Core plots — {final_year} years</h3>")
-
-        parts.append("<div class='plot-grid'>")
-        for mode in data.config.modes:
-            panel = grid_panel(data, case, mode, final_year)
-            matching_kelly = [run for run in kelly_case_runs if run.config.mode is mode]
-            title = f"Pareto · {MODE_LABELS[mode.value]} · {final_year}y"
-            add_figure(
-                title,
-                pareto_figure(panel, matching_kelly, final_year, title, y_column=median_column),
-            )
-        parts.append("</div>")
-        for metric in (median_column, q10_column, "max_drawdown_q90"):
-            parts.append("<div class='plot-grid'>")
-            for mode in data.config.modes:
-                panel = grid_panel(data, case, mode, final_year)
-                title = f"{METRIC_LABELS[metric]} · {MODE_LABELS[mode.value]} · {final_year}y"
-                add_figure(title, heatmap(panel, metric, title, data.kelly))
-            parts.append("</div>")
-
-        additional_metric = "median_wealth" if case.quarterly_inflow >= 0.0 else "ruin_rate"
-        parts.append("<details><summary>Additional final-year grid metrics</summary>")
-        parts.append("<div class='plot-grid'>")
-        for mode in data.config.modes:
-            panel = grid_panel(data, case, mode, final_year)
-            title = (
-                f"{METRIC_LABELS[additional_metric]} · {MODE_LABELS[mode.value]} · {final_year}y"
-            )
-            add_figure(title, heatmap(panel, additional_metric, title, data.kelly))
-        parts.append("</div></details>")
-
         parts.append(
-            "<details><summary>Detailed distributions, full metrics & audit (all years)</summary>"
+            "<p>Final comparison has exactly six rows. Sales columns show median "
+            "cumulative volume per path and are N/A for Buy-and-hold.</p>"
         )
-        for metric in ("wealth", "wealth_multiple"):
-            frames: list[pl.DataFrame] = []
-            for run in case_runs:
-                if run.scenario_metrics is None:
-                    raise ValueError("Reference scenario metrics were not retained.")
-                if (
-                    run.scenario_metrics.get_column(metric).null_count()
-                    == run.scenario_metrics.height
-                ):
-                    continue
-                frames.append(
-                    run.scenario_metrics.filter(pl.col(metric).is_not_null()).with_columns(
-                        pl.lit(MODE_LABELS[run.config.mode.value]).alias("Mode"),
-                        pl.concat_str(
-                            [pl.col("eval_year").cast(pl.String), pl.lit(" years")]
-                        ).alias("Year"),
-                    )
-                )
-            if not frames:
-                parts.append(f"<p><b>{METRIC_LABELS[metric]}:</b> N/A for this cash-flow case.</p>")
-                continue
-            title = f"{case.name} · {METRIC_LABELS[metric]} · all years"
-            figure = distribution_histogram(pl.concat(frames), metric, title, METRIC_LABELS[metric])
-            add_figure(title, figure)
-
-        full_metrics = (
-            pl.concat([labeled_summary(run) for run in case_runs])
-            .with_columns(pl.col("mode").replace_strict(MODE_LABELS, return_dtype=pl.String))
-            .sort(["mode", "eval_year"])
-            .select(["mode", *SUMMARY_COLUMNS])
+        add_table(
+            f"Final comparison — {final_year} years",
+            comparison_table(case_runs, final_year),
         )
-        parts.append(
-            "<p>Mean log wealth excludes zero-wealth paths. Sale volumes are cumulative "
-            "stocks/bonds sales through each evaluation year; cash is excluded.</p>"
-        )
-        add_table("Full distribution metrics (all computed percentiles)", full_metrics)
-        audit = pl.concat(
-            [
-                audit_frame(run, data.config.eval_years)
-                .with_columns(pl.lit(run.config.mode.value).alias("mode"))
-                .with_columns(pl.col("mode").replace_strict(MODE_LABELS, return_dtype=pl.String))
-                for run in case_runs
-            ]
-        ).sort(["mode", "scenario", "quarter"])
-        add_table("Post-trade holdings audit (first five paths; selected quarters)", audit)
-        parts.append("</details>")
-
-        kelly_outcomes = (
-            pl.concat([labeled_summary(run) for run in kelly_case_runs])
-            .with_columns(pl.col("mode").replace_strict(MODE_LABELS, return_dtype=pl.String))
-            .sort(["mode", "gamma", "eval_year"])
-            .select(
-                [
-                    "mode",
-                    "allocation",
-                    "gamma",
-                    "w_stocks",
-                    "w_bonds",
-                    "w_cash",
-                    "eval_year",
-                    "median_wealth",
-                    "median_multiple",
-                    "multiple_q10",
-                    "median_twr_cagr",
-                    "max_drawdown_q90",
-                    "ruin_rate",
-                ]
-            )
-            .rename(
-                {
-                    "mode": "Mode",
-                    "allocation": "Allocation",
-                    "gamma": "Gamma",
-                    "w_stocks": "Stocks",
-                    "w_bonds": "Bonds",
-                    "w_cash": "Cash",
-                    "eval_year": "Year",
-                    "median_wealth": "Median wealth",
-                    "median_multiple": "Median multiple",
-                    "multiple_q10": "q10 multiple",
-                    "median_twr_cagr": "Median TWR CAGR",
-                    "max_drawdown_q90": "q90 max DD (raw)",
-                    "ruin_rate": "Ruin rate",
-                }
-            )
-        )
-        parts.append("<details><summary>Kelly outcomes in this cash-flow case</summary>")
-        parts.append(
-            "<p>Static Kelly weights evaluated on the same paths; compare them with "
-            "the empirical grid above and in the intermediate-year details.</p>"
-        )
-        add_table("Static Kelly allocations and simulated outcomes", kelly_outcomes)
-        parts.append("</details>")
 
         if intermediate_years:
-            parts.append(
-                "<details><summary>Intermediate years — allocation grid & Pareto</summary>"
-            )
-            parts.append(
-                f"<p>Each panel compares {grid_size} allocations on identical paths; "
-                "blank heatmap cells are infeasible and diamonds mark Kelly.</p>"
-            )
+            parts.append("<details><summary>Intermediate-year comparisons</summary>")
             for eval_year in intermediate_years:
-                for mode in data.config.modes:
-                    year_label = f"{eval_year} year{'s' if eval_year != 1 else ''}"
-                    parts.append(
-                        f"<details><summary>{MODE_LABELS[mode.value]} · {year_label}</summary>"
-                    )
-                    panel = grid_panel(data, case, mode, eval_year)
-                    if case.quarterly_inflow >= 0.0:
-                        metrics = [
-                            "median_wealth",
-                            "median_multiple",
-                            "multiple_q10",
-                            "max_drawdown_q90",
-                        ]
-                    else:
-                        metrics = [
-                            "median_wealth",
-                            "wealth_q10",
-                            "max_drawdown_q90",
-                            "ruin_rate",
-                        ]
-                    for metric in metrics:
-                        title = (
-                            f"{METRIC_LABELS[metric]} · {MODE_LABELS[mode.value]} · {eval_year}y"
-                        )
-                        add_figure(title, heatmap(panel, metric, title, data.kelly))
-                    matching_kelly = [run for run in kelly_case_runs if run.config.mode is mode]
-                    title = f"Pareto · {MODE_LABELS[mode.value]} · {eval_year}y"
-                    add_figure(
-                        title,
-                        pareto_figure(
-                            panel,
-                            matching_kelly,
-                            eval_year,
-                            title,
-                            y_column=median_column,
-                        ),
-                    )
-                    parts.append("</details>")
+                parts.append(f"<details><summary>{eval_year} years</summary>")
+                add_table(
+                    f"Comparison — {eval_year} years",
+                    comparison_table(case_runs, eval_year),
+                )
+                parts.append("</details>")
             parts.append("</details>")
+
+        parts.append("<h3>Wealth paths over time</h3>")
+        for label in strategy_labels:
+            allocation_runs = [run for run in case_runs if run.label == label]
+            if len(allocation_runs) != len(config.modes):
+                raise ValueError("each allocation must have one run per mode.")
+            y_range = fan_y_range(allocation_runs)
+            parts.append(f"<h4>{escape(label)} — {escape(asset_order)}</h4>")
+            parts.append("<div class='plot-grid'>")
+            for run in allocation_runs:
+                title = f"{label} · {MODE_LABELS[run.config.mode.value]}"
+                add_figure(title, fan_chart(run, y_range, title))
+            parts.append("</div>")
+
+        overlay_mode = (
+            StrategyMode.HARD_REBALANCING
+            if any(run.config.mode is StrategyMode.HARD_REBALANCING for run in case_runs)
+            else config.modes[0]
+        )
+        title = f"{case.name} · Median and q10 · {MODE_LABELS[overlay_mode.value]}"
+        add_figure(title, overlay_chart(case_runs, overlay_mode, title))
 
     parts.append("</body></html>")
     output_path.parent.mkdir(parents=True, exist_ok=True)

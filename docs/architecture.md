@@ -57,13 +57,15 @@ configs under `configs/` and are not duplicated here.
   `(stocks, bonds, cash)`; `run_portfolio` converts them to growth factors only at this
   boundary and returns post-flow wealth `[N, T]`, pre-flow TWR factors `[N, T]`, sale
   volumes `[N, T, 3]`, sufficiency flags `[N, T]`, and a five-path post-trade audit.
-- `evaluate_portfolio` retains scenario-level distributions and Polars summaries.
-  `run_allocation_grid` reuses one market tensor and retains only compact summaries.
+- `evaluate_portfolio` retains scenario-level distributions and Polars summaries for
+  terminal wealth, multiples, drawdown, ruin, and rebalancing metrics.
 - The static Kelly/Merton baseline uses stationary config-derived moments; it is a
   one-period approximation, not a regime-dynamic optimum. Raw-wealth drawdown includes
   cash-flow effects and is labeled accordingly in the HTML report.
-- `explore/portfolio_report.py` renders reference distributions/audits, Kelly comparisons,
-  grid heatmaps, and Pareto fronts from the TOML files in `configs/`.
+- `explore/portfolio_report.py` compares exactly three fixed no-cash allocations across
+  both modes and the configured cashflow cases. It renders six-row comparison tables,
+  wealth fan charts with contributed-capital references and q05/q95 paths, and median/q10
+  overlays from the TOML files in `configs/`.
 
 ## Asset universe
 
@@ -87,8 +89,8 @@ benchmark is block-bootstrapping historical 4-quarter blocks from real market da
 1. **Stage 1:** macro baseline (Markov regimes) + sanity checks on world/bonds/cash — implemented.
 2. **Stage 2:** theme factors + all archetypes incl. category plausibility checks.
 3. **Portfolio V1:** capital, savings/withdrawals, buy-and-hold, hard rebalancing,
-   evaluation, static Kelly baseline, and grid report — implemented. Advanced cashflow
-   strategies and rolling Kelly remain future work.
+   evaluation, static Kelly baseline, and focused time-series report — implemented.
+   Advanced cashflow strategies and rolling Kelly remain future work.
 4. **Stage 4:** individual-stock ensembles & friction penalties.
 
 ## Open design questions

@@ -43,5 +43,5 @@ Plans in `docs/work/plans/` promote lasting decisions here.
 ## 007. Static Config-Derived Kelly/Merton Baseline
 
 - **Decision:** The V1 guesser solves the stationary regime distribution from the Stage-1 transition matrix, derives quarterly simple-return moments from TOML parameters including between-regime variance, and optimizes stocks/bonds with cash as the residual risk-free asset at its stationary mean return. Gammas and constraints live in config/code contracts rather than fitted sample moments.
-- **Why:** A config-derived baseline is independent of the simulated sample and provides a clear learning benchmark against the empirical allocation grid.
+- **Why:** A config-derived baseline is independent of the simulated sample and provides a clear learning reference alongside the fixed-strategy time-series comparisons.
 - **Constraint:** This is a one-period approximation, not a regime-dynamic or rolling-estimation optimum; the portfolio engine still uses simulated cash returns. Every report must state this limitation and the educational stress-test disclaimer.

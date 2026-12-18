@@ -1,21 +1,85 @@
-"""Consistent Plotly visualizations for portfolio HTML reports."""
+"""Wealth fan charts and strategy overlays for focused portfolio reports."""
+
+from dataclasses import dataclass
 
 import numpy as np
-import plotly.express as px  # type: ignore[import-untyped]
+import numpy.typing as npt
 import plotly.graph_objects as go  # type: ignore[import-untyped]
-import polars as pl
 
-from src.portfolio.evaluation import pareto_front
-from src.portfolio.kelly import KellyAllocation
-from src.portfolio.report_format import (
-    MODE_COLORS,
-    axis_format,
-    value_hover,
-)
+from src.portfolio.engine import StrategyMode
+from src.portfolio.report_format import MODE_LABELS
 from src.portfolio.report_model import StrategyRun
 
+ALLOCATION_COLORS = ("#0072B2", "#E69F00", "#009E73")
 
-def style_figure(figure: go.Figure, title: str, subtitle: str, height: int) -> go.Figure:
+
+@dataclass(frozen=True)
+class _FanSeries:
+    times: npt.NDArray[np.float64]
+    contributed: npt.NDArray[np.float64]
+    q10: npt.NDArray[np.float64]
+    q25: npt.NDArray[np.float64]
+    median: npt.NDArray[np.float64]
+    q75: npt.NDArray[np.float64]
+    q90: npt.NDArray[np.float64]
+    negative: npt.NDArray[np.float64]
+    positive: npt.NDArray[np.float64]
+    negative_id: int
+    positive_id: int
+
+
+def _fan_series(run: StrategyRun) -> _FanSeries:
+    num_scenarios = run.wealth_path.shape[0]
+    wealth = np.column_stack(
+        (
+            np.full(num_scenarios, run.config.start_capital, dtype=np.float64),
+            run.wealth_path.astype(np.float64),
+        )
+    )
+    quarters = wealth.shape[1] - 1
+    times = np.arange(quarters + 1, dtype=np.float64) / 4.0
+    contributed = run.config.start_capital + run.config.quarterly_inflow * np.arange(quarters + 1)
+    q10, q25, median, q75, q90 = np.quantile(wealth, [0.10, 0.25, 0.50, 0.75, 0.90], axis=0)
+    final_wealth = wealth[:, -1]
+    negative_id = int(np.argmin(np.abs(final_wealth - np.quantile(final_wealth, 0.05))))
+    positive_id = int(np.argmin(np.abs(final_wealth - np.quantile(final_wealth, 0.95))))
+    if positive_id == negative_id and num_scenarios > 1:
+        positive_id = next(int(idx) for idx in np.argsort(-final_wealth) if idx != negative_id)
+    return _FanSeries(
+        times=times,
+        contributed=contributed,
+        q10=q10,
+        q25=q25,
+        median=median,
+        q75=q75,
+        q90=q90,
+        negative=wealth[negative_id],
+        positive=wealth[positive_id],
+        negative_id=negative_id,
+        positive_id=positive_id,
+    )
+
+
+def fan_y_range(runs: list[StrategyRun]) -> tuple[float, float]:
+    """Compute one shared, padded Y range for both modes of an allocation."""
+    if not runs:
+        raise ValueError("fan_y_range requires at least one strategy run.")
+    series = [_fan_series(run) for run in runs]
+    low = min(
+        float(np.min(values))
+        for item in series
+        for values in (item.contributed, item.q10, item.negative, item.positive)
+    )
+    high = max(
+        float(np.max(values))
+        for item in series
+        for values in (item.contributed, item.q90, item.negative, item.positive)
+    )
+    padding = 0.05 * (high - low) if high > low else 0.05 * max(high, 1.0)
+    return (max(0.0, low - padding), high + padding)
+
+
+def _style_figure(figure: go.Figure, title: str, subtitle: str, height: int) -> None:
     figure.update_layout(
         template="plotly_white",
         title={
@@ -30,211 +94,153 @@ def style_figure(figure: go.Figure, title: str, subtitle: str, height: int) -> g
         hoverlabel={"bgcolor": "white"},
         showlegend=False,
     )
-    return figure
 
 
-def heatmap(
-    panel: pl.DataFrame,
-    metric: str,
-    title: str,
-    kelly: list[KellyAllocation],
-) -> go.Figure:
-    stocks_values = sorted(float(value) for value in panel.get_column("w_stocks").unique())
-    bonds_values = sorted(float(value) for value in panel.get_column("w_bonds").unique())
-    stocks_index = {round(value, 12): idx for idx, value in enumerate(stocks_values)}
-    bonds_index = {round(value, 12): idx for idx, value in enumerate(bonds_values)}
-    values = np.full((len(bonds_values), len(stocks_values)), np.nan)
-    for row in panel.iter_rows(named=True):
-        value = row[metric]
-        values[
-            bonds_index[round(float(row["w_bonds"]), 12)],
-            stocks_index[round(float(row["w_stocks"]), 12)],
-        ] = float(value) if value is not None else np.nan
-
-    risk_metric = any(token in metric for token in ("drawdown", "ruin"))
-    tick_format, tick_suffix = axis_format(metric)
-    figure = go.Figure(
-        go.Heatmap(
-            x=stocks_values,
-            y=bonds_values,
-            z=values,
-            colorscale="Magma" if risk_metric else "Viridis",
-            colorbar={
-                "title": {"text": metric.replace("_", " "), "side": "right"},
-                "tickformat": tick_format,
-                "ticksuffix": tick_suffix,
-                "len": 0.72,
-                "thickness": 14,
-                "outlinewidth": 0,
-            },
-            hoverongaps=False,
-            hovertemplate=(
-                "Stocks=%{x:.1%}<br>Bonds=%{y:.1%}<br>"
-                f"{metric.replace('_', ' ')}={value_hover(metric, 'z')}<extra></extra>"
-            ),
-        )
-    )
-    for allocation in kelly:
-        figure.add_trace(
-            go.Scatter(
-                x=[allocation.weights[0]],
-                y=[allocation.weights[1]],
-                mode="markers+text",
-                text=[f"γ={allocation.gamma:g}"],
-                textposition="top center",
-                textfont={"color": "#111111", "size": 11},
-                marker={
-                    "color": "#D55E00",
-                    "size": 12,
-                    "symbol": "diamond",
-                    "line": {"color": "white", "width": 1},
-                },
-                cliponaxis=False,
-                showlegend=False,
-                hovertemplate=(
-                    f"Kelly γ={allocation.gamma:g}<br>Stocks=%{{x:.1%}}"
-                    "<br>Bonds=%{y:.1%}<extra></extra>"
-                ),
-            )
-        )
-    subtitle = (
-        "Lower is better · brighter = worse · diamonds = Kelly γ"
-        if risk_metric
-        else "Higher is better · brighter = higher · diamonds = Kelly γ"
-    )
-    style_figure(figure, title, subtitle, height=480)
-    figure.update_xaxes(title_text="Stocks weight", tickformat=".0%", range=[-0.03, 1.03])
-    figure.update_yaxes(title_text="Bonds weight", tickformat=".0%", range=[-0.03, 1.03])
-    return figure
-
-
-def pareto_figure(
-    panel: pl.DataFrame,
-    kelly_runs: list[StrategyRun],
-    eval_year: int,
-    title: str,
-    y_column: str = "median_wealth",
-) -> go.Figure:
-    custom_data = np.column_stack(
-        (
-            panel.get_column("w_stocks").to_numpy(),
-            panel.get_column("w_bonds").to_numpy(),
-            panel.get_column("w_cash").to_numpy(),
-        )
-    )
-    y_label = y_column.replace("_", " ")
-    figure = go.Figure(
-        go.Scatter(
-            x=panel.get_column("max_drawdown_q90").to_numpy(),
-            y=panel.get_column(y_column).to_numpy(),
-            customdata=custom_data,
-            mode="markers",
-            marker={
-                "color": panel.get_column("w_stocks").to_numpy(),
-                "colorscale": "Viridis",
-                "cmin": 0.0,
-                "cmax": 1.0,
-                "showscale": True,
-                "colorbar": {
-                    "title": {"text": "Stocks weight", "side": "right"},
-                    "tickformat": ".0%",
-                    "len": 0.72,
-                    "thickness": 14,
-                    "outlinewidth": 0,
-                },
-            },
-            showlegend=False,
-            hovertemplate=(
-                "Stocks=%{customdata[0]:.1%}<br>Bonds=%{customdata[1]:.1%}"
-                "<br>Cash=%{customdata[2]:.1%}<br>q90 max DD=%{x:.1%}<br>"
-                f"{y_label}={value_hover(y_column, 'y')}<extra></extra>"
-            ),
-        )
-    )
-    front = pareto_front(panel, growth_column=y_column)
+def fan_chart(run: StrategyRun, y_range: tuple[float, float], title: str) -> go.Figure:
+    """Plot quantile bands, contributed capital, median, and two real paths."""
+    series = _fan_series(run)
+    times = series.times
+    figure = go.Figure()
     figure.add_trace(
         go.Scatter(
-            x=front.get_column("max_drawdown_q90").to_list(),
-            y=front.get_column(y_column).to_list(),
-            mode="lines+markers",
-            line={"color": "#222222", "width": 2},
-            marker={"color": "#222222", "size": 6},
+            x=np.concatenate((times, times[::-1])),
+            y=np.concatenate((series.q90, series.q10[::-1])),
+            fill="toself",
+            fillcolor="rgba(0, 114, 178, 0.10)",
+            line={"width": 0},
+            hoverinfo="skip",
             showlegend=False,
-            hovertemplate=(
-                f"Pareto front<br>q90 max DD=%{{x:.1%}}<br>{y_label}="
-                f"{value_hover(y_column, 'y')}<extra></extra>"
-            ),
         )
     )
-    for run in kelly_runs:
-        if run.gamma is None:
-            continue
-        row = run.summary.filter(pl.col("eval_year") == eval_year).row(0, named=True)
+    figure.add_trace(
+        go.Scatter(
+            x=np.concatenate((times, times[::-1])),
+            y=np.concatenate((series.q75, series.q25[::-1])),
+            fill="toself",
+            fillcolor="rgba(0, 114, 178, 0.24)",
+            line={"width": 0},
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=times,
+            y=series.contributed,
+            mode="lines",
+            line={"color": "#666666", "width": 1.5, "dash": "dash"},
+            showlegend=False,
+            hovertemplate="Year=%{x:.2f}<br>Contributed=%{y:,.0f}<extra></extra>",
+        )
+    )
+    for path, path_id, label, color in (
+        (series.negative, series.negative_id, "Negative q05", "#D55E00"),
+        (series.positive, series.positive_id, "Positive q95", "#0072B2"),
+    ):
         figure.add_trace(
             go.Scatter(
-                x=[row["max_drawdown_q90"]],
-                y=[row[y_column]],
-                mode="markers+text",
-                text=[f"γ={run.gamma:g}"],
-                textposition="top center",
-                textfont={"color": "#111111", "size": 11},
-                marker={
-                    "color": "#D55E00",
-                    "size": 12,
-                    "symbol": "diamond",
-                    "line": {"color": "white", "width": 1},
-                },
-                cliponaxis=False,
+                x=times,
+                y=path,
+                mode="lines",
+                line={"color": color, "width": 1.2},
                 showlegend=False,
                 hovertemplate=(
-                    f"Kelly γ={run.gamma:g}<br>q90 max DD=%{{x:.1%}}<br>"
-                    f"{y_label}={value_hover(y_column, 'y')}<extra></extra>"
+                    f"{label} #{path_id}<br>Year=%{{x:.2f}}<br>Wealth=%{{y:,.0f}}<extra></extra>"
                 ),
             )
         )
-    style_figure(
+    figure.add_trace(
+        go.Scatter(
+            x=times,
+            y=series.median,
+            customdata=np.column_stack((series.q10, series.q25, series.q75, series.q90)),
+            mode="lines",
+            line={"color": "#111111", "width": 3},
+            showlegend=False,
+            hovertemplate=(
+                "Year=%{x:.2f}<br>Median=%{y:,.0f}"
+                "<br>q10=%{customdata[0]:,.0f}<br>q25=%{customdata[1]:,.0f}"
+                "<br>q75=%{customdata[2]:,.0f}<br>q90=%{customdata[3]:,.0f}"
+                "<extra></extra>"
+            ),
+        )
+    )
+    for path, path_id, label, color in (
+        (series.negative, series.negative_id, "Negative q05", "#D55E00"),
+        (series.positive, series.positive_id, "Positive q95", "#0072B2"),
+    ):
+        figure.add_trace(
+            go.Scatter(
+                x=[times[-1]],
+                y=[path[-1]],
+                mode="markers+text",
+                text=[f"{label} #{path_id}"],
+                textposition="middle right",
+                textfont={"color": color, "size": 11},
+                marker={"color": color, "size": 5},
+                showlegend=False,
+                hovertemplate=(f"{label} #{path_id}<br>Final wealth=%{{y:,.0f}}<extra></extra>"),
+            )
+        )
+    _style_figure(
         figure,
         title,
-        "Top left = better · line = Pareto front · diamonds = Kelly γ",
-        height=480,
+        "Bands: q10–q90 / q25–q75 · dashed = contributed capital",
+        height=470,
     )
-    figure.update_xaxes(title_text="q90 max DD (raw wealth)", tickformat=".0%")
-    tick_format, tick_suffix = axis_format(y_column)
-    figure.update_yaxes(
-        title_text=y_label,
-        tickformat=tick_format,
-        ticksuffix=tick_suffix,
-    )
+    figure.update_layout(margin={"l": 75, "r": 150, "t": 95, "b": 75})
+    figure.update_xaxes(title_text="Year", tickformat=".0f", range=[0.0, float(times[-1] + 0.6)])
+    figure.update_yaxes(title_text="Wealth", tickformat=",.0f", range=list(y_range))
     return figure
 
 
-def distribution_histogram(
-    frame: pl.DataFrame, metric: str, title: str, metric_label: str
-) -> go.Figure:
-    """Build a formatted year-by-mode distribution comparison."""
-    figure = px.histogram(
-        frame,
-        x=metric,
-        color="Mode",
-        color_discrete_map=MODE_COLORS,
-        facet_row="Year",
-        facet_col="Mode",
-        histnorm="probability density",
-        barmode="overlay",
-        opacity=0.55,
-        nbins=40,
-    )
-    style_figure(figure, title, "Rows = years · columns = modes", height=650)
-    figure.update_layout(bargap=0.05)
-    tick_format, tick_suffix = axis_format(metric)
-    figure.update_xaxes(
-        title_text=metric_label,
-        tickformat=tick_format,
-        ticksuffix=tick_suffix,
-    )
-    figure.update_traces(
-        hovertemplate=(
-            f"{metric_label}={value_hover(metric, 'x')}<br>Density=%{{y:.3f}}<extra></extra>"
+def overlay_chart(runs: list[StrategyRun], mode: StrategyMode, title: str) -> go.Figure:
+    """Overlay median and q10 paths for all three allocations in one mode."""
+    selected = [run for run in runs if run.config.mode is mode]
+    if len(selected) != 3:
+        raise ValueError("overlay_chart requires three allocations in one mode.")
+    series = [_fan_series(run) for run in selected]
+    figure = go.Figure()
+    figure.add_trace(
+        go.Scatter(
+            x=series[0].times,
+            y=series[0].contributed,
+            mode="lines",
+            line={"color": "#777777", "width": 1.5, "dash": "dash"},
+            showlegend=False,
+            hovertemplate="Year=%{x:.2f}<br>Contributed=%{y:,.0f}<extra></extra>",
         )
     )
+    for run, item, color in zip(selected, series, ALLOCATION_COLORS, strict=True):
+        for values, suffix, width, dash in (
+            (item.median, "median", 2.5, "solid"),
+            (item.q10, "q10", 1.5, "dash"),
+        ):
+            figure.add_trace(
+                go.Scatter(
+                    x=item.times,
+                    y=values,
+                    mode="lines",
+                    line={"color": color, "width": width, "dash": dash},
+                    name=f"{run.label} {suffix}",
+                    legendgroup=run.label,
+                    hovertemplate=(
+                        f"{run.label} {suffix}<br>Year=%{{x:.2f}}"
+                        "<br>Wealth=%{y:,.0f}<extra></extra>"
+                    ),
+                )
+            )
+    _style_figure(
+        figure,
+        title,
+        f"{MODE_LABELS[mode.value]} · solid = median · dashed = q10 · gray = contributed",
+        height=520,
+    )
+    figure.update_layout(
+        showlegend=True,
+        legend={"orientation": "h", "y": -0.25, "x": 0.5, "xanchor": "center"},
+        margin={"l": 75, "r": 40, "t": 95, "b": 140},
+    )
+    figure.update_xaxes(title_text="Year", tickformat=".0f")
+    figure.update_yaxes(title_text="Wealth", tickformat=",.0f")
     return figure
