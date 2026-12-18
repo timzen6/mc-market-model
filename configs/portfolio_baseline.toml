@@ -6,7 +6,7 @@ num_quarters = 80 # 20 years
 start_capital = 10_000.0
 eval_years = [10, 20]
 kelly_gammas = [1.0, 2.0, 3.0, 4.0, 5.0]
-modes = ["buy_and_hold", "hard_rebalancing"]
+modes = ["hard_rebalancing"]
 
 # Exactly three no-cash strategies, ordered as [stocks, bonds, cash].
 strategy_weights = [

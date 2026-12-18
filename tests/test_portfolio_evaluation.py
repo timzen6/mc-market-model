@@ -1,16 +1,10 @@
-"""Numerical checks for distribution metrics, grid search, and Pareto selection."""
+"""Numerical checks for distribution and risk metrics."""
 
 import numpy as np
-import polars as pl
 import pytest
 
 from src.portfolio.engine import PortfolioConfig, PortfolioResult, StrategyMode
-from src.portfolio.evaluation import (
-    allocation_grid,
-    evaluate_portfolio,
-    pareto_front,
-    run_allocation_grid,
-)
+from src.portfolio.evaluation import evaluate_portfolio
 
 WEIGHTS = (0.5, 0.3, 0.2)
 
@@ -114,43 +108,3 @@ def test_multiple_evaluation_years_and_invalid_horizons() -> None:
         evaluate_portfolio(result, config, (3,))
     with pytest.raises(ValueError, match="unique"):
         evaluate_portfolio(result, config, (1, 1))
-
-
-def test_allocation_grid_has_231_unique_simplex_weights() -> None:
-    grid = allocation_grid(0.05)
-    assert len(grid) == 231
-    assert len(set(grid)) == 231
-    assert all(np.isclose(sum(weights), 1.0) for weights in grid)
-    assert all(min(weights) >= 0.0 for weights in grid)
-    with pytest.raises(ValueError, match="divide 1"):
-        allocation_grid(0.3)
-
-
-def test_small_grid_runs_all_cases_modes_and_is_reproducible() -> None:
-    returns = np.zeros((2, 4, 3), dtype=np.float32)
-    arguments = (returns, 100.0, {"lump": 0.0, "save": 10.0})
-    modes = (StrategyMode.BUY_AND_HOLD, StrategyMode.HARD_REBALANCING)
-
-    first = run_allocation_grid(*arguments, modes, (1,), 0.5)
-    second = run_allocation_grid(*arguments, modes, (1,), 0.5)
-
-    assert first.height == 24
-    assert first.equals(second)
-    assert set(first.get_column("cashflow_case")) == {"lump", "save"}
-    assert set(first.get_column("mode")) == {mode.value for mode in modes}
-    weight_sums = first.select(
-        pl.col("w_stocks") + pl.col("w_bonds") + pl.col("w_cash")
-    ).to_series()
-    assert weight_sums.to_list() == [1.0] * 24
-
-
-def test_pareto_front_removes_dominated_points() -> None:
-    metrics = pl.DataFrame(
-        {
-            "label": ["A", "B", "C", "D"],
-            "median_wealth": [100.0, 120.0, 110.0, 90.0],
-            "max_drawdown_q90": [0.20, 0.30, 0.35, 0.40],
-        }
-    )
-    front = pareto_front(metrics)
-    assert front.get_column("label").to_list() == ["A", "B"]

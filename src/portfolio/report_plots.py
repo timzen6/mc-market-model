@@ -1,15 +1,23 @@
 """Wealth fan charts and strategy overlays for focused portfolio reports."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 import numpy.typing as npt
 import plotly.graph_objects as go  # type: ignore[import-untyped]
 
 from src.portfolio.engine import StrategyMode
-from src.portfolio.report_format import MODE_LABELS
-from src.portfolio.report_model import StrategyRun
 
+if TYPE_CHECKING:
+    from src.portfolio.report import StrategyRun
+
+MODE_LABELS = {
+    StrategyMode.BUY_AND_HOLD.value: "Buy-and-hold",
+    StrategyMode.HARD_REBALANCING.value: "Hard rebalancing",
+}
 ALLOCATION_COLORS = ("#0072B2", "#E69F00", "#009E73")
 
 
@@ -179,6 +187,7 @@ def fan_chart(run: StrategyRun, y_range: tuple[float, float], title: str) -> go.
                 textfont={"color": color, "size": 11},
                 marker={"color": color, "size": 5},
                 showlegend=False,
+                cliponaxis=False,
                 hovertemplate=(f"{label} #{path_id}<br>Final wealth=%{{y:,.0f}}<extra></extra>"),
             )
         )
@@ -197,8 +206,8 @@ def fan_chart(run: StrategyRun, y_range: tuple[float, float], title: str) -> go.
 def overlay_chart(runs: list[StrategyRun], mode: StrategyMode, title: str) -> go.Figure:
     """Overlay median and q10 paths for all three allocations in one mode."""
     selected = [run for run in runs if run.config.mode is mode]
-    if len(selected) != 3:
-        raise ValueError("overlay_chart requires three allocations in one mode.")
+    if not selected:
+        raise ValueError("overlay_chart requires at least one allocation in the selected mode.")
     series = [_fan_series(run) for run in selected]
     figure = go.Figure()
     figure.add_trace(
@@ -211,7 +220,8 @@ def overlay_chart(runs: list[StrategyRun], mode: StrategyMode, title: str) -> go
             hovertemplate="Year=%{x:.2f}<br>Contributed=%{y:,.0f}<extra></extra>",
         )
     )
-    for run, item, color in zip(selected, series, ALLOCATION_COLORS, strict=True):
+    for index, (run, item) in enumerate(zip(selected, series, strict=True)):
+        color = ALLOCATION_COLORS[index % len(ALLOCATION_COLORS)]
         for values, suffix, width, dash in (
             (item.median, "median", 2.5, "solid"),
             (item.q10, "q10", 1.5, "dash"),

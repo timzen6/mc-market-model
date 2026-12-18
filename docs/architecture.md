@@ -65,10 +65,11 @@ Practical lessons behind these principles are collected in
 - The static Kelly/Merton baseline uses stationary config-derived moments; it is a
   one-period approximation, not a regime-dynamic optimum. Raw-wealth drawdown includes
   cash-flow effects and is labeled accordingly in the HTML report.
-- `explore/portfolio_report.py` compares exactly three fixed no-cash allocations across
-  both modes and the configured cashflow cases. It renders six-row comparison tables,
-  wealth fan charts with contributed-capital references and q05/q95 paths, and median/q10
-  overlays from the TOML files in `configs/`.
+- `explore/portfolio_report.py` compares the configured allocations in hard rebalancing
+  across the configured cashflow cases. It renders one sorted final comparison with
+  first/full inflow-only metrics, collapsible intermediate years, wealth fan charts with
+  shared Y scales and q05/q95 paths, and median/q10 overlays. Buy-and-hold remains an
+  engine capability covered by engine tests, not a default-report mode.
 
 ## Asset universe
 

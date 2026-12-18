@@ -3,17 +3,9 @@
 from dataclasses import dataclass
 
 import numpy as np
-import numpy.typing as npt
 import polars as pl
-from loguru import logger
 
-from src.portfolio.engine import (
-    RISKY_ASSETS,
-    PortfolioConfig,
-    PortfolioResult,
-    StrategyMode,
-    run_portfolio,
-)
+from src.portfolio.engine import RISKY_ASSETS, PortfolioConfig, PortfolioResult, StrategyMode
 
 
 @dataclass(frozen=True)
@@ -169,76 +161,4 @@ def evaluate_portfolio(
     return EvaluationResult(
         summary=_summarize(scenario_metrics),
         scenario_metrics=scenario_metrics,
-    )
-
-
-def allocation_grid(step: float) -> list[tuple[float, float, float]]:
-    """Return the nonnegative three-asset simplex grid, including all corners."""
-    ticks = round(1.0 / step) if step > 0.0 else 0
-    if ticks < 1 or not np.isclose(ticks * step, 1.0):
-        raise ValueError("grid step must be positive and divide 1 exactly.")
-    return [
-        (stocks / ticks, bonds / ticks, (ticks - stocks - bonds) / ticks)
-        for stocks in range(ticks + 1)
-        for bonds in range(ticks + 1 - stocks)
-    ]
-
-
-def run_allocation_grid(
-    log_returns: npt.NDArray[np.float32],
-    start_capital: float,
-    cashflow_cases: dict[str, float],
-    modes: tuple[StrategyMode, ...],
-    eval_years: tuple[int, ...],
-    step: float,
-) -> pl.DataFrame:
-    """Run every allocation while retaining only compact evaluation summaries."""
-    if not cashflow_cases or not modes:
-        raise ValueError("cashflow_cases and modes must be nonempty.")
-    weights_grid = allocation_grid(step)
-    summaries: list[pl.DataFrame] = []
-    for case_name, quarterly_inflow in cashflow_cases.items():
-        for mode in modes:
-            logger.info(
-                "Running allocation grid: case={}, mode={}, allocations={}",
-                case_name,
-                mode.value,
-                len(weights_grid),
-            )
-            for weights in weights_grid:
-                config = PortfolioConfig(
-                    start_capital=start_capital,
-                    quarterly_inflow=quarterly_inflow,
-                    target_weights=weights,
-                    mode=mode,
-                )
-                evaluation = evaluate_portfolio(
-                    run_portfolio(log_returns, config), config, eval_years
-                )
-                summaries.append(
-                    evaluation.summary.with_columns(
-                        pl.lit(case_name).alias("cashflow_case"),
-                        pl.lit(mode.value).alias("mode"),
-                        pl.lit(quarterly_inflow).alias("quarterly_inflow"),
-                        pl.lit(weights[0]).alias("w_stocks"),
-                        pl.lit(weights[1]).alias("w_bonds"),
-                        pl.lit(weights[2]).alias("w_cash"),
-                    )
-                )
-    return pl.concat(summaries, how="vertical_relaxed").sort(
-        ["cashflow_case", "mode", "eval_year", "w_stocks", "w_bonds"]
-    )
-
-
-def pareto_front(metrics: pl.DataFrame, growth_column: str = "median_wealth") -> pl.DataFrame:
-    """Keep points not dominated in growth (max) and q90 drawdown (min)."""
-    growth = metrics.get_column(growth_column).to_numpy()
-    drawdown = metrics.get_column("max_drawdown_q90").to_numpy()
-    keep = np.ones(len(metrics), dtype=np.bool_)
-    for idx in range(len(metrics)):
-        dominates = (growth >= growth[idx]) & (drawdown <= drawdown[idx])
-        strictly_better = (growth > growth[idx]) | (drawdown < drawdown[idx])
-        keep[idx] = not np.any(dominates & strictly_better)
-    return metrics.filter(pl.Series(keep)).sort(
-        ["max_drawdown_q90", growth_column], descending=[False, True]
     )

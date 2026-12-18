@@ -31,10 +31,10 @@ mc-market-model/
 └── docs/                      # this documentation (see docs/README.md)
 ```
 
-Report generation is orchestrated by `src/portfolio/report.py`. Shared contracts live in
-`report_model.py`, table preparation in `report_tables.py`, number formatting in
-`report_format.py`, and Plotly rendering in `report_plots.py`. Report design and
-refactoring lessons are collected in [`learnings.md`](learnings.md).
+Report contracts, table preparation, formatting, and orchestration live in
+`src/portfolio/report.py`; fan charts and overlays live in `src/portfolio/report_plots.py`.
+The standard report uses hard rebalancing, while buy-and-hold remains an engine capability.
+Design lessons are collected in [`learnings.md`](learnings.md).
 
 ## Core Principles
 
