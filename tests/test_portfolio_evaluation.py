@@ -90,8 +90,12 @@ def test_withdrawal_summary_handles_ruin_zero_quantile_and_null_multiples() -> N
     assert row["wealth_q10"] == pytest.approx(0.0)
     assert row["wealth_q90_q10"] is None
     assert row["median_multiple"] is None
+    assert row["median_twr_cagr"] is None
+    assert row["twr_cagr_q10"] is None
+    assert row["twr_cagr_q90"] is None
     assert row["cf_rebal_sufficient_share"] is None
     assert evaluation.scenario_metrics.get_column("wealth_multiple").null_count() == 3
+    assert evaluation.scenario_metrics.get_column("twr_cagr").null_count() == 3
 
 
 def test_multiple_evaluation_years_and_invalid_horizons() -> None:

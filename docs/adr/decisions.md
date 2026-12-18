@@ -38,7 +38,7 @@ Plans in `docs/work/plans/` promote lasting decisions here.
 
 - **Decision:** V1 initializes holdings at target weights, applies market growth before each quarter-end cash flow, and stores post-flow wealth. Buy-and-hold allocates positive flows by target weights and withdraws proportionally to drifted holdings; hard rebalancing restores target weights after the flow. Withdrawal ruin zeroes holdings permanently. Max drawdown uses raw post-flow wealth with start capital as the initial peak.
 - **Why:** Explicit timing makes hand-calculated audits and TWR factors reproducible, while raw-wealth drawdown matches the requested investor-wealth perspective.
-- **Constraint:** TWR factors are measured before the current flow and use a neutral factor after ruin; reports must label raw drawdown as cash-flow-affected. Wealth multiples are defined only for nonnegative flows, and the cash-flow-sufficiency ratio is reported only for hard rebalancing with positive inflow.
+- **Constraint:** TWR factors are measured before the current flow and use a neutral factor after ruin; reported TWR CAGR is N/A for withdrawals because those neutral factors would distort it. Reports must label raw drawdown as cash-flow-affected. Wealth multiples are defined only for nonnegative flows, and the cash-flow-sufficiency ratio is reported only for hard rebalancing with positive inflow.
 
 ## 007. Static Config-Derived Kelly/Merton Baseline
 

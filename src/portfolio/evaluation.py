@@ -45,8 +45,12 @@ def _scenario_metrics_at_year(
     else:
         wealth_multiple = np.full(num_scenarios, np.nan)
 
-    twr = result.twr_factors[:, : end + 1].astype(np.float64)
-    twr_cagr = np.expm1(4.0 * np.mean(np.log(twr), axis=1))
+    if config.quarterly_inflow >= 0.0:
+        twr = result.twr_factors[:, : end + 1].astype(np.float64)
+        twr_cagr = np.expm1(4.0 * np.mean(np.log(twr), axis=1))
+    else:
+        # Neutral post-ruin factors would make withdrawal CAGRs misleading.
+        twr_cagr = np.full(num_scenarios, np.nan)
 
     peaks = np.maximum.accumulate(
         np.column_stack((np.full(num_scenarios, config.start_capital), wealth_path)),
@@ -90,6 +94,10 @@ def _scenario_metrics_at_year(
         .then(pl.col("wealth_multiple"))
         .otherwise(None)
         .alias("wealth_multiple"),
+        pl.when(pl.col("twr_cagr").is_finite())
+        .then(pl.col("twr_cagr"))
+        .otherwise(None)
+        .alias("twr_cagr"),
         pl.when(pl.col("cf_rebal_sufficient_share").is_finite())
         .then(pl.col("cf_rebal_sufficient_share"))
         .otherwise(None)
@@ -222,9 +230,9 @@ def run_allocation_grid(
     )
 
 
-def pareto_front(metrics: pl.DataFrame) -> pl.DataFrame:
-    """Keep points not dominated in median wealth (max) and q90 drawdown (min)."""
-    growth = metrics.get_column("median_wealth").to_numpy()
+def pareto_front(metrics: pl.DataFrame, growth_column: str = "median_wealth") -> pl.DataFrame:
+    """Keep points not dominated in growth (max) and q90 drawdown (min)."""
+    growth = metrics.get_column(growth_column).to_numpy()
     drawdown = metrics.get_column("max_drawdown_q90").to_numpy()
     keep = np.ones(len(metrics), dtype=np.bool_)
     for idx in range(len(metrics)):
@@ -232,5 +240,5 @@ def pareto_front(metrics: pl.DataFrame) -> pl.DataFrame:
         strictly_better = (growth > growth[idx]) | (drawdown < drawdown[idx])
         keep[idx] = not np.any(dominates & strictly_better)
     return metrics.filter(pl.Series(keep)).sort(
-        ["max_drawdown_q90", "median_wealth"], descending=[False, True]
+        ["max_drawdown_q90", growth_column], descending=[False, True]
     )

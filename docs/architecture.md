@@ -47,7 +47,7 @@ configs under `configs/` and are not duplicated here.
    holdings. Hard rebalancing restores target weights after each flow. Withdrawal ruin
    is permanent and cannot produce negative holdings.
 3. **Evaluation layer** — V1 computes full scenario distributions, terminal wealth and
-   multiples, TWR CAGR, raw-wealth max drawdown, ruin, cash-flow-sufficiency, and
+   multiples, TWR CAGR (N/A for withdrawals), raw-wealth max drawdown, ruin, cash-flow-sufficiency, and
    stocks/bonds sale volumes at configured evaluation years. Time-under-water, IRR/MWR,
    costs, and threshold rebalancing remain future extensions.
 
