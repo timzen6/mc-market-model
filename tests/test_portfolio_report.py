@@ -7,12 +7,15 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+import src.portfolio.report as report_module
 from explore.portfolio_report import build_parser
 from src.portfolio.engine import StrategyMode
 from src.portfolio.report import (
     COMPARISON_COLUMNS,
     DEFAULT_PORTFOLIO_CONFIG,
     DISCLAIMER,
+    CashflowCase,
+    StrategyRun,
     build_report_data,
     comparison_table,
     frame_html,
@@ -20,7 +23,13 @@ from src.portfolio.report import (
     setup_cashflows,
     write_html_report,
 )
-from src.portfolio.report_plots import fan_chart, fan_y_range, overlay_chart
+from src.portfolio.report_plots import (
+    FanSeries,
+    fan_chart,
+    fan_series,
+    fan_y_range,
+    overlay_chart,
+)
 
 SMALL_CONFIG = """\
 seed = 7
@@ -43,7 +52,7 @@ savings = 100.0
 
 
 def test_simplified_report_builds_sorted_comparison_and_shared_fans(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_path = tmp_path / "portfolio.toml"
     config_path.write_text(SMALL_CONFIG)
@@ -90,8 +99,9 @@ def test_simplified_report_builds_sorted_comparison_and_shared_fans(
     )
 
     case_runs = [run for run in data.strategies if run.case_name == "savings"]
-    shared_range = fan_y_range(case_runs)
-    figures = [fan_chart(run, shared_range, run.label) for run in case_runs]
+    case_series = [fan_series(run) for run in case_runs]
+    shared_range = fan_y_range(case_series)
+    figures = [fan_chart(item, shared_range, item.label) for item in case_series]
     assert len(figures) == 3
     for figure in figures:
         assert tuple(figure.layout.yaxis.range) == shared_range
@@ -100,13 +110,23 @@ def test_simplified_report_builds_sorted_comparison_and_shared_fans(
         label_traces = [trace for trace in figure.data if trace.mode == "markers+text"]
         assert len(label_traces) == 2
         assert all(trace.cliponaxis is False for trace in label_traces)
-    overlay = overlay_chart(case_runs, StrategyMode.HARD_REBALANCING, "Overlay")
+    overlay = overlay_chart(case_series, StrategyMode.HARD_REBALANCING, "Overlay")
     assert len(overlay.data) == 7
     assert overlay.layout.showlegend is True
-    single_overlay = overlay_chart(case_runs[:1], StrategyMode.HARD_REBALANCING, "Single")
+    single_overlay = overlay_chart(case_series[:1], StrategyMode.HARD_REBALANCING, "Single")
     assert len(single_overlay.data) == 3
 
+    calls = 0
+    original_fan_series = report_module.fan_series
+
+    def counting_fan_series(run: StrategyRun) -> FanSeries:
+        nonlocal calls
+        calls += 1
+        return original_fan_series(run)
+
+    monkeypatch.setattr(report_module, "fan_series", counting_fan_series)
     write_html_report(data, output_path)
+    assert calls == len(data.strategies)
     html = output_path.read_text()
     assert html.count(DISCLAIMER) == 1
     assert html.index(DISCLAIMER) < html.index("Setup") < html.index("Final comparison")
@@ -163,11 +183,15 @@ def test_table_numbers_are_human_readable() -> None:
     assert "3.50x" in html
     assert "<td>30</td>" in html
     assert html.count("N/A") == 5
+    escaped = frame_html(pl.DataFrame({"<b>Case</b>": ["<script>"]}))
+    assert "<script>" not in escaped
+    assert "&lt;script&gt;" in escaped
+    assert "&lt;b&gt;Case&lt;/b&gt;" in escaped
 
 
 def test_baseline_config_uses_fast_hard_rebalancing_scope() -> None:
     config = load_report_config(DEFAULT_PORTFOLIO_CONFIG)
-    assert config.num_scenarios == 100
+    assert config.num_scenarios == 1000
     assert config.num_quarters == 80
     assert config.eval_years == (10, 20)
     assert config.modes == (StrategyMode.HARD_REBALANCING,)
@@ -182,6 +206,32 @@ def test_baseline_config_uses_fast_hard_rebalancing_scope() -> None:
         setup.filter(pl.col("Case") == "savings").row(0, named=True)["Total contributed"]
         == 30_000.0
     )
+
+
+def test_comparison_uses_min_max_for_unsorted_eval_years(tmp_path: Path) -> None:
+    config_path = tmp_path / "portfolio.toml"
+    config_path.write_text(SMALL_CONFIG)
+    config = load_report_config(config_path)
+    data = build_report_data(config)
+    unsorted_config = replace(config, eval_years=(2, 1))
+    table = comparison_table(data.strategies, unsorted_config, 2)
+    run = next(
+        run for run in data.strategies if run.case_name == "savings" and run.label == "80 / 20 / 0"
+    )
+    first = run.summary.filter(pl.col("eval_year") == 1).row(0, named=True)
+    full = run.summary.filter(pl.col("eval_year") == 2).row(0, named=True)
+    row = table.filter((pl.col("Case") == "savings") & (pl.col("Allocation") == run.label)).row(
+        0, named=True
+    )
+    assert row["Inflow-only (1st half)"] == first["cf_rebal_sufficient_share"]
+    assert row["Inflow-only (full)"] == full["cf_rebal_sufficient_share"]
+
+
+def test_report_config_rejects_nonfinite_second_cashflow_case() -> None:
+    config = load_report_config(DEFAULT_PORTFOLIO_CONFIG)
+    cases = (config.cashflow_cases[0], CashflowCase("broken", float("nan")))
+    with pytest.raises(ValueError, match="finite"):
+        replace(config, cashflow_cases=cases)
 
 
 def test_validation_is_nonempty_and_weight_based_not_fixed_size() -> None:

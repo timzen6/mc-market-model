@@ -3,7 +3,6 @@
 import json
 import tomllib
 from dataclasses import dataclass
-from functools import partial
 from html import escape
 from pathlib import Path
 from typing import Literal
@@ -22,7 +21,13 @@ from src.portfolio.engine import (
 )
 from src.portfolio.evaluation import evaluate_portfolio
 from src.portfolio.kelly import KellyAllocation, kelly_allocations, stationary_simple_moments
-from src.portfolio.report_plots import MODE_LABELS, fan_chart, fan_y_range, overlay_chart
+from src.portfolio.report_plots import (
+    MODE_LABELS,
+    fan_chart,
+    fan_series,
+    fan_y_range,
+    overlay_chart,
+)
 from src.simulation.market import (
     DEFAULT_MACRO_CONFIG,
     generate_market_tensor,
@@ -112,6 +117,8 @@ class ReportConfig:
             raise ValueError("modes and cashflow_cases must be nonempty.")
         if len({case.name for case in self.cashflow_cases}) != len(self.cashflow_cases):
             raise ValueError("cashflow case names must be unique.")
+        if any(not np.isfinite(case.quarterly_inflow) for case in self.cashflow_cases):
+            raise ValueError("quarterly_inflow must be finite for every cashflow case.")
         if not self.strategy_weights:
             raise ValueError("strategy_weights must be nonempty.")
         for weights in self.strategy_weights:
@@ -143,10 +150,9 @@ class ReportData:
 def format_value(value: object, column_format: ColumnFormat) -> str:
     if value is None:
         return "N/A"
-    try:
-        number = float(str(value))
-    except (TypeError, ValueError):
+    if not isinstance(value, (int, float, np.number)) or isinstance(value, bool):
         return str(value)
+    number = float(value)
     if not np.isfinite(number):
         return "N/A"
     if column_format == "currency" or column_format == "integer":
@@ -159,12 +165,17 @@ def format_value(value: object, column_format: ColumnFormat) -> str:
 
 
 def frame_html(frame: pl.DataFrame) -> str:
-    """Render a Polars frame with consistent human-readable numeric cells."""
-    display = frame.to_pandas()
-    for column in frame.columns:
-        column_format = TABLE_FORMATS.get(column, "decimal")
-        display[column] = display[column].map(partial(format_value, column_format=column_format))
-    return str(display.to_html(index=False, na_rep="N/A", classes="stats"))
+    """Render a Polars frame directly as escaped HTML with formatted cells."""
+    header = "".join(f"<th>{escape(column)}</th>" for column in frame.columns)
+    rows = []
+    for row in frame.iter_rows():
+        cells = "".join(
+            f"<td>{escape(format_value(value, TABLE_FORMATS.get(column, 'decimal')))}</td>"
+            for column, value in zip(frame.columns, row, strict=True)
+        )
+        rows.append(f"<tr>{cells}</tr>")
+    body = "".join(rows)
+    return f"<table class='stats'><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>"
 
 
 def strategy_label(weights: tuple[float, float, float]) -> str:
@@ -194,8 +205,8 @@ def comparison_table(runs: list[StrategyRun], config: ReportConfig, eval_year: i
     allocation_order = {
         strategy_label(weights): index for index, weights in enumerate(config.strategy_weights)
     }
-    first_year = config.eval_years[0]
-    final_year = config.eval_years[-1]
+    first_year = min(config.eval_years)
+    final_year = max(config.eval_years)
     rows: list[dict[str, object]] = []
     for run in runs:
         summary = run.summary.filter(pl.col("eval_year") == eval_year).row(0, named=True)
@@ -490,24 +501,25 @@ def write_html_report(data: ReportData, output_path: Path) -> None:
         parts.append(f"<h2>Cash-flow case: {escape(case.name)}</h2>")
         parts.append(f"<p>{escape(case_explanation(case))}</p>")
         parts.append("<h3>Wealth paths over time</h3>")
-        y_range = fan_y_range(case_runs)
+        case_series = [fan_series(run) for run in case_runs]
+        y_range = fan_y_range(case_series)
         parts.append("<div class='plot-grid'>")
-        for run in case_runs:
-            title = f"{run.label} · {MODE_LABELS[run.config.mode.value]}"
-            add_figure(title, fan_chart(run, y_range, title))
+        for item in case_series:
+            title = f"{item.label} · {MODE_LABELS[item.mode.value]}"
+            add_figure(title, fan_chart(item, y_range, title))
         parts.append("</div>")
 
         overlay_mode = (
             StrategyMode.HARD_REBALANCING
-            if any(run.config.mode is StrategyMode.HARD_REBALANCING for run in case_runs)
+            if any(item.mode is StrategyMode.HARD_REBALANCING for item in case_series)
             else config.modes[0]
         )
         title = f"{case.name} · Median and q10 · {MODE_LABELS[overlay_mode.value]}"
-        add_figure(title, overlay_chart(case_runs, overlay_mode, title))
+        add_figure(title, overlay_chart(case_series, overlay_mode, title))
 
     parts.append("</body></html>")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = output_path.with_name(output_path.name + ".tmp")
     temporary_path.write_text("\n".join(parts), encoding="utf-8")
-    temporary_path.rename(output_path)
+    temporary_path.replace(output_path)
     logger.info("HTML report written to {}", output_path)

@@ -45,7 +45,10 @@ def stationary_regime_probabilities(
     system[-1, :] = 1.0
     target = np.zeros(matrix.shape[0])
     target[-1] = 1.0
-    probabilities = np.linalg.solve(system, target)
+    try:
+        probabilities = np.linalg.solve(system, target)
+    except np.linalg.LinAlgError as error:
+        raise ValueError("transition_matrix has no unique stationary distribution.") from error
     if np.any(probabilities < -1e-12) or not np.isclose(probabilities.sum(), 1.0):
         raise ValueError("transition_matrix has no valid stationary distribution.")
     return np.clip(probabilities, 0.0, 1.0)
@@ -103,6 +106,12 @@ def _utility(
     )
 
 
+def _axis_weight(excess: float, variance: float) -> float:
+    if variance <= 0.0:
+        return float(excess > 0.0)
+    return float(np.clip(excess / variance, 0.0, 1.0))
+
+
 def optimize_merton_weights(moments: MarketMoments, gamma: float) -> KellyAllocation:
     """Solve the two-risky-asset concave quadratic problem by active sets."""
     if not np.isfinite(gamma) or gamma <= 0.0:
@@ -112,14 +121,17 @@ def optimize_merton_weights(moments: MarketMoments, gamma: float) -> KellyAlloca
     scaled_covariance = gamma * covariance
 
     candidates = [
-        np.linalg.solve(scaled_covariance, excess_mean),
         np.array([0.0, 0.0]),
         np.array([1.0, 0.0]),
         np.array([0.0, 1.0]),
     ]
+    try:
+        candidates.insert(0, np.linalg.solve(scaled_covariance, excess_mean))
+    except np.linalg.LinAlgError:
+        pass
 
-    stocks_only = np.clip(excess_mean[0] / scaled_covariance[0, 0], 0.0, 1.0)
-    bonds_only = np.clip(excess_mean[1] / scaled_covariance[1, 1], 0.0, 1.0)
+    stocks_only = _axis_weight(excess_mean[0], scaled_covariance[0, 0])
+    bonds_only = _axis_weight(excess_mean[1], scaled_covariance[1, 1])
     candidates.extend([np.array([stocks_only, 0.0]), np.array([0.0, bonds_only])])
 
     difference_variance = covariance[0, 0] + covariance[1, 1] - 2.0 * covariance[0, 1]
@@ -144,7 +156,10 @@ def optimize_merton_weights(moments: MarketMoments, gamma: float) -> KellyAlloca
         ),
     )
     best = np.clip(best, 0.0, 1.0)
-    weights = (float(best[0]), float(best[1]), float(1.0 - best.sum()))
+    if best.sum() > 1.0:
+        best = best / best.sum()
+    cash = max(0.0, float(1.0 - best.sum()))
+    weights = (float(best[0]), float(best[1]), cash)
     return KellyAllocation(
         gamma=gamma,
         weights=weights,

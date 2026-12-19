@@ -1,7 +1,7 @@
-# Fast focused report: 100 real (inflation-adjusted) scenarios over 20 years.
+# Fast focused report: real (inflation-adjusted) scenarios over 20 years.
 # Cash flows occur at quarter end. Educational stress test, not a forecast.
 seed = 42
-num_scenarios = 100
+num_scenarios = 1000
 num_quarters = 80 # 20 years
 start_capital = 10_000.0
 eval_years = [10, 20]

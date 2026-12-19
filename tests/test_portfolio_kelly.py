@@ -110,3 +110,33 @@ def test_kelly_allocations_validate_gammas_and_weight_constraints() -> None:
         optimize_merton_weights(simple_moments(), 0.0)
     with pytest.raises(ValueError, match="nonempty"):
         kelly_allocations(simple_moments(), ())
+
+
+def test_optimizer_singular_covariance_falls_back_to_boundaries() -> None:
+    moments = MarketMoments(
+        mean=np.array([0.10, 0.02, 0.01]),
+        covariance=np.zeros((3, 3)),
+        risk_free_rate=0.01,
+        regime_probabilities=np.array([1.0]),
+    )
+    allocation = optimize_merton_weights(moments, gamma=1.0)
+    assert allocation.weights == pytest.approx((1.0, 0.0, 0.0))
+    assert np.isfinite(allocation.utility)
+
+
+def test_optimizer_renormalizes_tolerance_boundary_without_negative_cash() -> None:
+    moments = MarketMoments(
+        mean=np.array([0.51, 0.5100000000005, 0.01]),
+        covariance=np.diag([1.0, 1.0, 0.0001]),
+        risk_free_rate=0.01,
+        regime_probabilities=np.array([1.0]),
+    )
+    allocation = optimize_merton_weights(moments, gamma=1.0)
+    assert min(allocation.weights) >= 0.0
+    assert allocation.weights[2] == 0.0
+    assert sum(allocation.weights) == pytest.approx(1.0)
+
+
+def test_stationary_probabilities_reject_singular_transition_matrix() -> None:
+    with pytest.raises(ValueError, match="no unique stationary distribution"):
+        stationary_regime_probabilities(np.eye(2))

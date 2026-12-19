@@ -22,7 +22,9 @@ ALLOCATION_COLORS = ("#0072B2", "#E69F00", "#009E73")
 
 
 @dataclass(frozen=True)
-class _FanSeries:
+class FanSeries:
+    label: str
+    mode: StrategyMode
     times: npt.NDArray[np.float64]
     contributed: npt.NDArray[np.float64]
     q10: npt.NDArray[np.float64]
@@ -36,7 +38,7 @@ class _FanSeries:
     positive_id: int
 
 
-def _fan_series(run: StrategyRun) -> _FanSeries:
+def fan_series(run: StrategyRun) -> FanSeries:
     num_scenarios = run.wealth_path.shape[0]
     wealth = np.column_stack(
         (
@@ -53,7 +55,9 @@ def _fan_series(run: StrategyRun) -> _FanSeries:
     positive_id = int(np.argmin(np.abs(final_wealth - np.quantile(final_wealth, 0.95))))
     if positive_id == negative_id and num_scenarios > 1:
         positive_id = next(int(idx) for idx in np.argsort(-final_wealth) if idx != negative_id)
-    return _FanSeries(
+    return FanSeries(
+        label=run.label,
+        mode=run.config.mode,
         times=times,
         contributed=contributed,
         q10=q10,
@@ -68,11 +72,10 @@ def _fan_series(run: StrategyRun) -> _FanSeries:
     )
 
 
-def fan_y_range(runs: list[StrategyRun]) -> tuple[float, float]:
-    """Compute one shared, padded Y range for both modes of an allocation."""
-    if not runs:
-        raise ValueError("fan_y_range requires at least one strategy run.")
-    series = [_fan_series(run) for run in runs]
+def fan_y_range(series: list[FanSeries]) -> tuple[float, float]:
+    """Compute one shared, padded Y range for a case."""
+    if not series:
+        raise ValueError("fan_y_range requires at least one fan series.")
     low = min(
         float(np.min(values))
         for item in series
@@ -104,9 +107,8 @@ def _style_figure(figure: go.Figure, title: str, subtitle: str, height: int) -> 
     )
 
 
-def fan_chart(run: StrategyRun, y_range: tuple[float, float], title: str) -> go.Figure:
+def fan_chart(series: FanSeries, y_range: tuple[float, float], title: str) -> go.Figure:
     """Plot quantile bands, contributed capital, median, and two real paths."""
-    series = _fan_series(run)
     times = series.times
     figure = go.Figure()
     figure.add_trace(
@@ -203,24 +205,23 @@ def fan_chart(run: StrategyRun, y_range: tuple[float, float], title: str) -> go.
     return figure
 
 
-def overlay_chart(runs: list[StrategyRun], mode: StrategyMode, title: str) -> go.Figure:
-    """Overlay median and q10 paths for all three allocations in one mode."""
-    selected = [run for run in runs if run.config.mode is mode]
+def overlay_chart(series: list[FanSeries], mode: StrategyMode, title: str) -> go.Figure:
+    """Overlay median and q10 paths for the selected mode."""
+    selected = [item for item in series if item.mode is mode]
     if not selected:
         raise ValueError("overlay_chart requires at least one allocation in the selected mode.")
-    series = [_fan_series(run) for run in selected]
     figure = go.Figure()
     figure.add_trace(
         go.Scatter(
-            x=series[0].times,
-            y=series[0].contributed,
+            x=selected[0].times,
+            y=selected[0].contributed,
             mode="lines",
             line={"color": "#777777", "width": 1.5, "dash": "dash"},
             showlegend=False,
             hovertemplate="Year=%{x:.2f}<br>Contributed=%{y:,.0f}<extra></extra>",
         )
     )
-    for index, (run, item) in enumerate(zip(selected, series, strict=True)):
+    for index, item in enumerate(selected):
         color = ALLOCATION_COLORS[index % len(ALLOCATION_COLORS)]
         for values, suffix, width, dash in (
             (item.median, "median", 2.5, "solid"),
@@ -232,10 +233,10 @@ def overlay_chart(runs: list[StrategyRun], mode: StrategyMode, title: str) -> go
                     y=values,
                     mode="lines",
                     line={"color": color, "width": width, "dash": dash},
-                    name=f"{run.label} {suffix}",
-                    legendgroup=run.label,
+                    name=f"{item.label} {suffix}",
+                    legendgroup=item.label,
                     hovertemplate=(
-                        f"{run.label} {suffix}<br>Year=%{{x:.2f}}"
+                        f"{item.label} {suffix}<br>Year=%{{x:.2f}}"
                         "<br>Wealth=%{y:,.0f}<extra></extra>"
                     ),
                 )
