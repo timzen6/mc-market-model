@@ -19,6 +19,10 @@ check:
 test *args:
     uv run pytest {{args}}
 
+# Generate the compact portfolio HTML report
+report:
+    uv run python explore/portfolio_report.py
+
 # Launch the Streamlit app
 app:
     uv run streamlit run src/app/00_Startpage.py

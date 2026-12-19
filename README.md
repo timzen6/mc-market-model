@@ -57,6 +57,9 @@ uv run just check
 # Run the test suite
 uv run just test
 
+# Build the compact portfolio test report
+uv run just report
+
 # Launch the Streamlit app
 uv run just app
 ```
@@ -65,11 +68,13 @@ uv run just app
 
 - `src/` — package source
   - `src/simulation/` — market generator (regime Markov chain, factors, archetypes)
+  - `src/portfolio/` — portfolio engine, evaluation, Kelly baseline, and modular HTML reporting
   - `src/main.py` — CLI entrypoint (loguru initialized here, once)
   - `src/settings.py` — pydantic-settings configuration
   - `src/app/` — optional Streamlit MVC skeleton: thin page entrypoints like
     `00_Startpage.py`, pure-Python `logic/`, rendering `views/`, extra pages in `pages/`
 - `configs/` — scenario/parameter files (YAML/TOML)
+- `explore/` — reproducible validation and portfolio HTML report scripts
 - `tests/` — Pytest suite
 - `data/` — local data files (gitignored except `.gitkeep`)
 - `docs/` — documentation: architecture ([`docs/architecture.md`](docs/architecture.md)),
@@ -78,4 +83,5 @@ uv run just app
 - `AGENTS.md` — AI agent conventions & rules (loaded via `opencode.jsonc` instructions)
 
 See [`docs/architecture.md`](docs/architecture.md) for the pipeline design and
-roadmap, and `AGENTS.md` for project-specific coding guidelines.
+roadmap, and `AGENTS.md` for project-specific coding guidelines. Engineering and product
+lessons are collected in [`docs/learnings.md`](docs/learnings.md).

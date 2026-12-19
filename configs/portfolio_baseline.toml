@@ -1,0 +1,21 @@
+# Fast focused report: real (inflation-adjusted) scenarios over 20 years.
+# Cash flows occur at quarter end. Educational stress test, not a forecast.
+seed = 42
+num_scenarios = 1000
+num_quarters = 80 # 20 years
+start_capital = 10_000.0
+eval_years = [10, 20]
+kelly_gammas = [1.0, 2.0, 3.0, 4.0, 5.0]
+modes = ["hard_rebalancing"]
+
+# Exactly three no-cash strategies, ordered as [stocks, bonds, cash].
+strategy_weights = [
+  [1.0, 0.0, 0.0],
+  [0.8, 0.2, 0.0],
+  [0.6, 0.4, 0.0],
+]
+
+[cashflow_cases]
+lump_sum = 0.0
+savings = 250.0
+# Withdrawal cases are covered by unit tests, not by this baseline report.

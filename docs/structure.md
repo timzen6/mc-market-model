@@ -13,21 +13,28 @@ mc-market-model/
 ├── opencode.jsonc             # OpenCode config (JSONC, comments allowed): instructions + permission allowlists
 ├── .opencode/commands/        # Custom OpenCode slash commands (plan-feature, implement-plan, ship, sync-template)
 ├── pyproject.toml             # uv project, deps, Ruff/MyPy/Pytest config
-├── justfile                   # task runner: just check / just test / just app / just pc
+├── justfile                   # task runner: just check / just test / just report / just app / just pc
 ├── configs/                   # scenario & parameter files (YAML/TOML) for reproducible runs
 ├── src/
 │   ├── main.py                # CLI entrypoint (loguru initialized here, once)
 │   ├── settings.py            # pydantic-settings configuration (src/settings.py)
 │   ├── simulation/            # market generator: regimes, factors, archetypes, stocks
+│   ├── portfolio/             # engine, evaluation, Kelly baseline, modular HTML reporting
 │   └── app/                   # OPTIONAL Streamlit MVC skeleton — removable in pure-Python projects
 │       ├── 00_Startpage.py    #   app entry script (thin)
 │       ├── pages/             #   thin controllers: wire logic to views, no calculations
 │       ├── logic/             #   pure-Python data/processing layer (no st.* calls)
 │       └── views/             #   pure rendering (st.* / Plotly), receives prepared data
+├── explore/                   # validation scripts and portfolio_report.py CLI
 ├── tests/                     # Pytest suite
 ├── data/                      # local data files (gitignored except .gitkeep)
 └── docs/                      # this documentation (see docs/README.md)
 ```
+
+Report contracts, table preparation, formatting, and orchestration live in
+`src/portfolio/report.py`; fan charts and overlays live in `src/portfolio/report_plots.py`.
+The standard report uses hard rebalancing, while buy-and-hold remains an engine capability.
+Design lessons are collected in [`learnings.md`](learnings.md).
 
 ## Core Principles
 

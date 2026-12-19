@@ -6,6 +6,7 @@
 | :--- | :--- | :--- |
 | `architecture.md` | High-level pipeline design (3 layers), validation & roadmap | ✅ Yes |
 | `structure.md` | Living architecture & structure reference | ✅ Yes |
+| `learnings.md` | Engineering, metric semantics, visualization & scope lessons | ✅ Yes |
 | `adr/decisions.md` | Architecture Decision Records (single-file log) | ✅ Yes |
 | `work/plans/` | Active feature plans (transient working docs) | ✅ Yes (deleted before the implementing PR is opened) |
 | `work/reviews/` | Temporary branch review notes; template sync reports are PR-only | ⚠️ Manual only |
